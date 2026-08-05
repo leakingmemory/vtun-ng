@@ -21,4 +21,4 @@ jobs:
       - name: Upload to Snap Store
         env:
             SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_LOGIN }}
-        run: snapcraft push vtun-ng_*.snap --release=edge
+        run: snapcraft upload vtun-ng_*.snap --release=edge

@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,4 +21,4 @@ jobs:
       - name: Upload to Snap Store
         env:
             SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_LOGIN }}
-        run: snapcraft upload vtun-ng_*.snap --release=edge
+        run: snapcraft push vtun-ng_*.snap --release=edge

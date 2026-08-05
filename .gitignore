@@ -1,3 +1,7 @@
 .idea/
 autom4te.cache/
 target/
+*.snap
+*.tar.gz
+image/
+flatpak/repo/

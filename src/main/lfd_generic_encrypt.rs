@@ -13,7 +13,7 @@
  */
 
 use std::any::type_name;
-use cipher::{Block, BlockDecryptMut, BlockEncryptMut, KeyInit};
+use cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyInit};
 use rand::RngCore;
 use rand::rngs::ThreadRng;
 use crate::syslog::{SyslogObject};
@@ -88,7 +88,7 @@ impl<Encryptor: KeyInit,Decryptor: KeyInit,const KEY_SIZE: usize,const BLOCK_SIZ
     }
 }
 
-impl<Encryptor: BlockEncryptMut,Decryptor: BlockDecryptMut,const KEY_SIZE: usize,const BLOCK_SIZE: usize> LfdMod for LfdGenericEncrypt<Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE>
+impl<Encryptor: BlockModeEncrypt,Decryptor: BlockModeDecrypt,const KEY_SIZE: usize,const BLOCK_SIZE: usize> LfdMod for LfdGenericEncrypt<Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE>
 /*where -- when rust gets support
     Assert<{KEY_SIZE == 16 || KEY_SIZE == 32}>: IsTrue,
     Assert<{BLOCK_SIZE >= 8 && BLOCK_SIZE < 256 && (1 << log2_for_powers_of_two(BLOCK_SIZE)) == BLOCK_SIZE}>: IsTrue*/
@@ -104,8 +104,8 @@ impl<Encryptor: BlockEncryptMut,Decryptor: BlockDecryptMut,const KEY_SIZE: usize
             for j in 0..BLOCK_SIZE {
                 data[j] = buf[i*BLOCK_SIZE + j];
             }
-            let block = Block::<Encryptor>::from_mut_slice(&mut data);
-            self.encryptor.encrypt_block_mut(block);
+            let block = <&mut Block::<Encryptor>>::try_from(&mut data[..]).unwrap();
+            self.encryptor.encrypt_block(block);
             for j in 0..BLOCK_SIZE {
                 buf[i*BLOCK_SIZE + j] = block[j];
             }
@@ -114,8 +114,8 @@ impl<Encryptor: BlockEncryptMut,Decryptor: BlockDecryptMut,const KEY_SIZE: usize
     }
     fn decode(&mut self, _ctx: &VtunContext, buf: &mut Vec<u8>) -> Result<(),()> {
         for i in 0..buf.len()/BLOCK_SIZE {
-            let block = Block::<Decryptor>::from_mut_slice(&mut buf[i*BLOCK_SIZE..(i+1)*BLOCK_SIZE]);
-            self.decryptor.decrypt_block_mut(block);
+            let block = <&mut Block::<Decryptor>>::try_from(&mut buf[i*BLOCK_SIZE..(i+1)*BLOCK_SIZE]).unwrap();
+            self.decryptor.decrypt_block(block);
         }
         let mut pad = buf[buf.len() - 1] as usize;
         if pad > buf.len() {
@@ -144,7 +144,7 @@ impl<Encryptor: KeyInit, Decryptor: KeyInit, const KEY_SIZE: usize, const BLOCK_
     }
 }
 
-impl<Encryptor: KeyInit + BlockEncryptMut + 'static, Decryptor: KeyInit + BlockDecryptMut + 'static, const KEY_SIZE: usize, const BLOCK_SIZE: usize> LfdModFactory for LfdGenericEncryptFactory<Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE> {
+impl<Encryptor: KeyInit + BlockModeEncrypt + 'static, Decryptor: KeyInit + BlockModeDecrypt + 'static, const KEY_SIZE: usize, const BLOCK_SIZE: usize> LfdModFactory for LfdGenericEncryptFactory<Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE> {
     fn create(&self, ctx: &VtunContext, host: &mut VtunHost) -> Result<Box<dyn LfdMod>,i32> {
         match LfdGenericEncrypt::<Encryptor, Decryptor, KEY_SIZE, BLOCK_SIZE>::new(ctx, host) {
             Ok(lfd) => Ok(Box::new(lfd)),

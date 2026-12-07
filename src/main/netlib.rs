@@ -139,7 +139,7 @@ pub fn server_addr(ctx: &VtunContext, addr: &mut libc::sockaddr_in, host: &mut v
             return false;
         }
     };
-    let hent = dns_lookup::lookup_host(hostname.as_str()).unwrap_or(Vec::new());
+    let hent = dns_lookup::lookup_host(hostname.as_str()).map(|addrs| addrs.collect::<Vec<_>>()).unwrap_or_default();
 
     if hent.is_empty() {
         let msg = format!("Can't resolv server address: {}", hostname);
@@ -200,7 +200,7 @@ pub fn generic_addr_rs(ctx: &VtunContext, addr: &mut libc::sockaddr_in, vaddr: &
                 return false;
             }
         };
-        let hent = dns_lookup::lookup_host(hostname.as_str()).unwrap_or(Vec::new());
+        let hent = dns_lookup::lookup_host(hostname.as_str()).map(|addrs| addrs.collect::<Vec<_>>()).unwrap_or_default();
         if hent.is_empty() {
             let msg = format!("Can't resolv local address {}", hostname);
             ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());

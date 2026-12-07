@@ -18,7 +18,7 @@ libc = "0.2"
 md5 = "0.8.0"
 blowfish = "0.9.1"
 ecb = "0.1.2"
-cipher = "0.4.4"
+cipher = "0.5.2"
 rust-lzo = { version = "0.6.2", optional = true }
 flate2 = "1.1.2"
 signal-hook = "0.3.18"

@@ -23,9 +23,36 @@ use crate::syslog::SyslogObject;
 #[cfg(test)]
 use crate::vtun_host::VtunAddr;
 
+/*
+ * Options given on the command line. They take precedence over the
+ * corresponding settings in the config file, so they are kept separately
+ * and re-applied every time the config file is (re)read.
+ */
+#[derive(Clone, Default)]
+pub struct CmdlineOverrides {
+    pub port: Option<libc::c_int>,
+    pub timeout: Option<libc::c_int>,
+    pub persist: bool
+}
+
+impl CmdlineOverrides {
+    pub fn apply(&self, vtun: &mut VtunOpts) {
+        if let Some(port) = self.port {
+            vtun.bind_addr.port = port;
+        }
+        if let Some(timeout) = self.timeout {
+            vtun.timeout = timeout;
+        }
+        if self.persist {
+            vtun.persist = 1;
+        }
+    }
+}
+
 pub struct VtunContext {
     pub config: Option<cfg_file::VtunConfigRoot>,
     pub vtun: VtunOpts,
+    pub cmdline: CmdlineOverrides,
     pub is_rmt_fd_connected: bool
 }
 
@@ -62,6 +89,7 @@ pub fn get_test_context() -> VtunContext {
             setuid: false,
             setgid: false,
         },
+        cmdline: CmdlineOverrides::default(),
         is_rmt_fd_connected: false,
     }
 }
@@ -76,12 +104,77 @@ pub fn reread_config(ctx: &mut VtunContext) -> Result<(), exitcode::ExitCode>
             return Err(exitcode::ExitCode::from_code(1));
         }
     };
-    ctx.config = match cfg_file::VtunConfigRoot::new(ctx, cfg_file.as_str()) {
+    let config = cfg_file::VtunConfigRoot::new(ctx, cfg_file.as_str());
+    install_config(ctx, config)
+}
+
+/*
+ * Parsing the config file applies its options section to ctx.vtun, so the
+ * command line options are applied again afterwards to take precedence.
+ */
+fn install_config(ctx: &mut VtunContext, config: Option<cfg_file::VtunConfigRoot>) -> Result<(), exitcode::ExitCode>
+{
+    ctx.config = match config {
         Some(config) => Some(config),
         None => {
             ctx.syslog(lfd_mod::LOG_ERR,"No hosts defined");
             return Err(exitcode::ExitCode::from_code(1));
         }
     };
+    let cmdline = ctx.cmdline.clone();
+    cmdline.apply(&mut ctx.vtun);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONFIG_WITH_OPTIONS: &str = "options {
+        port 6000;
+        timeout 10;
+        persist no;
+    };";
+
+    fn load(ctx: &mut VtunContext, config: &str) {
+        let config = cfg_file::VtunConfigRoot::new_from_string(ctx, config);
+        assert!(install_config(ctx, config).is_ok());
+    }
+
+    #[test]
+    fn config_options_apply_without_cmdline() {
+        let mut ctx = get_test_context();
+        load(&mut ctx, CONFIG_WITH_OPTIONS);
+        assert_eq!(ctx.vtun.bind_addr.port, 6000);
+        assert_eq!(ctx.vtun.timeout, 10);
+        assert_eq!(ctx.vtun.persist, 0);
+    }
+
+    #[test]
+    fn cmdline_overrides_config_options() {
+        let mut ctx = get_test_context();
+        ctx.cmdline = CmdlineOverrides {
+            port: Some(7000),
+            timeout: Some(20),
+            persist: true
+        };
+        load(&mut ctx, CONFIG_WITH_OPTIONS);
+        assert_eq!(ctx.vtun.bind_addr.port, 7000);
+        assert_eq!(ctx.vtun.timeout, 20);
+        assert_eq!(ctx.vtun.persist, 1);
+    }
+
+    #[test]
+    fn cmdline_overrides_survive_config_reload() {
+        let mut ctx = get_test_context();
+        ctx.cmdline.port = Some(7000);
+        load(&mut ctx, CONFIG_WITH_OPTIONS);
+        load(&mut ctx, "options {
+            port 6001;
+            timeout 11;
+        };");
+        assert_eq!(ctx.vtun.bind_addr.port, 7000);
+        /* Not given on the command line, so the reloaded config applies */
+        assert_eq!(ctx.vtun.timeout, 11);
+    }
 }

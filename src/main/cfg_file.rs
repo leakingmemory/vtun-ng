@@ -2469,6 +2469,7 @@ fn test_context() -> VtunContext {
             setuid: false,
             setgid: false,
         },
+        cmdline: crate::mainvtun::CmdlineOverrides::default(),
         is_rmt_fd_connected: false,
     }
 }

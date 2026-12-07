@@ -116,6 +116,7 @@ fn main() -> Result<(), exitcode::ErrorCode>
     let mut ctx: VtunContext = VtunContext {
         config: None,
         vtun: lfd_mod::VtunOpts::new(),
+        cmdline: mainvtun::CmdlineOverrides::default(),
         is_rmt_fd_connected: true
     };
     {
@@ -211,9 +212,13 @@ fn main() -> Result<(), exitcode::ErrorCode>
         None => {}
     }
     match matches.opt_str("P") {
-        Some(str) => unsafe {
-            let str = format!("{}\0", str);
-            ctx.vtun.bind_addr.port = libc::atoi(str.as_ptr() as *const libc::c_char);
+        Some(str) => match str.parse::<u16>() {
+            Ok(port) if port != 0 => ctx.cmdline.port = Some(port as libc::c_int),
+            _ => {
+                let msg = format!("Invalid port: {}", str);
+                ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
+                return exitcode::ExitCode::from_code(1).get_exit_code();
+            }
         },
         None => {}
     }
@@ -230,9 +235,13 @@ fn main() -> Result<(), exitcode::ErrorCode>
         None => {}
     }
     match matches.opt_str("t") {
-        Some(str) => unsafe {
-            let str = format!("{}\0", str);
-            ctx.vtun.timeout = libc::atoi(str.as_ptr() as *const libc::c_char);
+        Some(str) => match str.parse::<libc::c_int>() {
+            Ok(timeout) if timeout >= 0 => ctx.cmdline.timeout = Some(timeout),
+            _ => {
+                let msg = format!("Invalid timeout: {}", str);
+                ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
+                return exitcode::ExitCode::from_code(1).get_exit_code();
+            }
         },
         None => {}
     }
@@ -241,7 +250,7 @@ fn main() -> Result<(), exitcode::ErrorCode>
         ctx.vtun.log_to_syslog = false;
     }
     if matches.opt_present("p") {
-        ctx.vtun.persist = 1;
+        ctx.cmdline.persist = true;
     }
     if matches.opt_present("q") {
         ctx.vtun.quiet = 1;

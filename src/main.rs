@@ -89,6 +89,9 @@ mod auth2;
 mod lowpriv;
 #[path = "main/lfd_gcm_encrypt.rs"]
 mod lfd_gcm_encrypt;
+#[cfg(test)]
+#[path = "main/crypto_compat_tests.rs"]
+mod crypto_compat_tests;
 
 use std::io::{Write, Read};
 use std::{env};

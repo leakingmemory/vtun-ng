@@ -12,7 +12,7 @@
     GNU General Public License for more details.
  */
 use aes::Aes256;
-use cipher::{Block, BlockDecryptMut, BlockEncryptMut, KeyInit};
+use cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyInit};
 use ecb::{Decryptor, Encryptor};
 use rand::RngCore;
 use sha2::Digest;
@@ -21,7 +21,7 @@ pub fn encrypt_challenge(buf: &mut [u8], passwd: &str) -> Result<(),()>{
     let key = sha2::Sha256::digest(passwd.as_bytes());
     match Encryptor::<Aes256>::new_from_slice(key.as_slice()) {
         Ok(mut encryptor) => {
-            encryptor.encrypt_block_mut(Block::<Encryptor<Aes256>>::from_mut_slice(buf));
+            encryptor.encrypt_block(<&mut Block::<Encryptor<Aes256>>>::try_from(buf).unwrap());
             Ok(())
         },
         Err(_) => Err(())
@@ -32,7 +32,7 @@ pub fn decrypt_challenge(buf: &mut [u8], passwd: &str) -> Result<(),()>{
     let key = sha2::Sha256::digest(passwd.as_bytes());
     match Decryptor::<Aes256>::new_from_slice(key.as_slice()) {
         Ok(mut encryptor) => {
-            encryptor.decrypt_block_mut(Block::<Encryptor<Aes256>>::from_mut_slice(buf));
+            encryptor.decrypt_block(<&mut Block::<Encryptor<Aes256>>>::try_from(buf).unwrap());
             Ok(())
         },
         Err(_) => Err(())

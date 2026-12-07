@@ -14,7 +14,7 @@
 
 use std::any::type_name;
 use std::time::{SystemTime, UNIX_EPOCH};
-use cipher::{Block, BlockDecryptMut, BlockEncryptMut, KeyInit, KeyIvInit};
+use cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyInit, KeyIvInit};
 use rand::RngCore;
 use rand::rngs::ThreadRng;
 use crate::syslog::{SyslogObject};
@@ -73,7 +73,7 @@ enum ControlFlowDecision {
     Ignore
 }
 
-impl<InitEncryptor: KeyInit + BlockEncryptMut,InitDecryptor: KeyInit + cipher::BlockSizeUser + BlockDecryptMut,Encryptor: KeyIvInit,Decryptor: KeyIvInit,const KEY_SIZE: usize,const BLOCK_SIZE: usize> LfdIvEncrypt<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE>
+impl<InitEncryptor: KeyInit + BlockModeEncrypt,InitDecryptor: KeyInit + cipher::BlockSizeUser + BlockModeDecrypt,Encryptor: KeyIvInit,Decryptor: KeyIvInit,const KEY_SIZE: usize,const BLOCK_SIZE: usize> LfdIvEncrypt<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE>
 /*where -- when rust gets support
     Assert<{KEY_SIZE == 16 || KEY_SIZE == 32}>: IsTrue,
     Assert<{BLOCK_SIZE >= 8 && (1 << log2_for_powers_of_two(BLOCK_SIZE)) == BLOCK_SIZE}>: IsTrue*/
@@ -164,8 +164,8 @@ impl<InitEncryptor: KeyInit + BlockEncryptMut,InitDecryptor: KeyInit + cipher::B
             Err(_) => return Err(())
         };
         for i in 0..msg.len()/BLOCK_SIZE {
-            let block = Block::<InitDecryptor>::from_mut_slice(&mut msg[i*BLOCK_SIZE..i*BLOCK_SIZE+BLOCK_SIZE]);
-            init_decryptor.decrypt_block_mut(block);
+            let block = <&mut Block::<InitDecryptor>>::try_from(&mut msg[i*BLOCK_SIZE..i*BLOCK_SIZE+BLOCK_SIZE]).unwrap();
+            init_decryptor.decrypt_block(block);
         }
         if msg[0] != b'i' || msg[1] != b'v' || msg[2] != b'e' || msg[3] != b'c' {
             return self.recv_gibberish_msg(ctx, msg);
@@ -201,8 +201,8 @@ impl<InitEncryptor: KeyInit + BlockEncryptMut,InitDecryptor: KeyInit + cipher::B
             for j in 0..BLOCK_SIZE {
                 data[j] = msg[i*BLOCK_SIZE+j];
             }
-            let block = Block::<InitEncryptor>::from_mut_slice(&mut data);
-            init_encryptor.encrypt_block_mut(block);
+            let block = <&mut Block::<InitEncryptor>>::try_from(&mut data[..]).unwrap();
+            init_encryptor.encrypt_block(block);
             for j in 0..BLOCK_SIZE {
                 msg[i*BLOCK_SIZE+j] = block[j];
             }
@@ -267,15 +267,15 @@ fn remove_prefix(buf: &mut Vec<u8>, prefix_size: usize) {
     buf.truncate(len - prefix_size);
 }
 
-impl<Encryptor: BlockEncryptMut, const BLOCK_SIZE: usize> EncryptVec<BLOCK_SIZE> for Encryptor {
+impl<Encryptor: BlockModeEncrypt, const BLOCK_SIZE: usize> EncryptVec<BLOCK_SIZE> for Encryptor {
     fn encrypt_mut(&mut self, buf: &mut Vec<u8>, base: usize, len: usize) -> Result<(), ()> {
         for i in base/BLOCK_SIZE..(base+len)/BLOCK_SIZE {
             let mut data: [u8; BLOCK_SIZE] = [0u8; BLOCK_SIZE];
             for j in 0..BLOCK_SIZE {
                 data[j] = buf[i*BLOCK_SIZE + j];
             }
-            let block = Block::<Encryptor>::from_mut_slice(&mut data);
-            self.encrypt_block_mut(block);
+            let block = <&mut Block::<Encryptor>>::try_from(&mut data[..]).unwrap();
+            self.encrypt_block(block);
             for j in 0..BLOCK_SIZE {
                 buf[i*BLOCK_SIZE + j] = block[j];
             }
@@ -284,18 +284,18 @@ impl<Encryptor: BlockEncryptMut, const BLOCK_SIZE: usize> EncryptVec<BLOCK_SIZE>
     }
 }
 
-impl<Decryptor: BlockDecryptMut, const BLOCK_SIZE: usize> DecryptVec<BLOCK_SIZE> for Decryptor {
+impl<Decryptor: BlockModeDecrypt, const BLOCK_SIZE: usize> DecryptVec<BLOCK_SIZE> for Decryptor {
     fn decrypt_mut(&mut self, buf: &mut Vec<u8>) -> Result<(), ()> {
         let len = buf.len();
         for i in 0..len/BLOCK_SIZE {
-            let block = Block::<Decryptor>::from_mut_slice(&mut buf[i*BLOCK_SIZE..(i+1)*BLOCK_SIZE]);
-            self.decrypt_block_mut(block);
+            let block = <&mut Block::<Decryptor>>::try_from(&mut buf[i*BLOCK_SIZE..(i+1)*BLOCK_SIZE]).unwrap();
+            self.decrypt_block(block);
         }
         Ok(())
     }
 }
 
-impl<InitEncryptor: BlockEncryptMut+KeyInit,InitDecryptor: BlockDecryptMut+KeyInit,Encryptor: EncryptVec<BLOCK_SIZE>+KeyIvInit,Decryptor: DecryptVec<BLOCK_SIZE>+KeyIvInit,const KEY_SIZE: usize,const BLOCK_SIZE: usize> LfdMod for LfdIvEncrypt<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE>
+impl<InitEncryptor: BlockModeEncrypt+KeyInit,InitDecryptor: BlockModeDecrypt+KeyInit,Encryptor: EncryptVec<BLOCK_SIZE>+KeyIvInit,Decryptor: DecryptVec<BLOCK_SIZE>+KeyIvInit,const KEY_SIZE: usize,const BLOCK_SIZE: usize> LfdMod for LfdIvEncrypt<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE>
 /*where -- when rust gets support
     Assert<{KEY_SIZE == 16 || KEY_SIZE == 32}>: IsTrue,
     Assert<{BLOCK_SIZE >= 8 && BLOCK_SIZE < 256 && (1 << log2_for_powers_of_two(BLOCK_SIZE)) == BLOCK_SIZE}>: IsTrue*/
@@ -416,7 +416,7 @@ impl<InitEncryptor: KeyInit,InitDecryptor: KeyInit,Encryptor: KeyIvInit, Decrypt
     }
 }
 
-impl<InitEncryptor: KeyInit + BlockEncryptMut + 'static, InitDecryptor: KeyInit + BlockDecryptMut + 'static, Encryptor: KeyIvInit + EncryptVec<BLOCK_SIZE> + 'static, Decryptor: KeyIvInit + DecryptVec<BLOCK_SIZE> + 'static, const KEY_SIZE: usize, const BLOCK_SIZE: usize> LfdModFactory for LfdIvEncryptFactory<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE> {
+impl<InitEncryptor: KeyInit + BlockModeEncrypt + 'static, InitDecryptor: KeyInit + BlockModeDecrypt + 'static, Encryptor: KeyIvInit + EncryptVec<BLOCK_SIZE> + 'static, Decryptor: KeyIvInit + DecryptVec<BLOCK_SIZE> + 'static, const KEY_SIZE: usize, const BLOCK_SIZE: usize> LfdModFactory for LfdIvEncryptFactory<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE> {
     fn create(&self, ctx: &VtunContext, host: &mut VtunHost) -> Result<Box<dyn LfdMod>,i32> {
         let lfd = match LfdIvEncrypt::<InitEncryptor, InitDecryptor, Encryptor, Decryptor, KEY_SIZE, BLOCK_SIZE>::new(ctx, host) {
             Ok(lfd) => lfd,

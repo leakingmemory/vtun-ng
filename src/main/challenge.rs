@@ -1,5 +1,5 @@
 use blowfish::Blowfish;
-use cipher::{Block, BlockDecryptMut, BlockEncryptMut, KeyInit};
+use cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyInit};
 
 pub const VTUN_CHAL_SIZE: usize = 16;
 
@@ -20,7 +20,7 @@ pub fn encrypt_chal(slice: &mut [u8], pwd: &str)
     let mut bfecb = BlowfishEcbEnc::new_from_slice(&(key[0..16])).unwrap();
 
     for i in 0..(VTUN_CHAL_SIZE/8) {
-        bfecb.encrypt_block_mut(<&mut Block<BlowfishEcbEnc>>::from(&mut slice[i * 8..(i + 1) * 8]));
+        bfecb.encrypt_block(<&mut Block<BlowfishEcbEnc>>::try_from(&mut slice[i * 8..(i + 1) * 8]).unwrap());
     }
 }
 
@@ -31,6 +31,6 @@ pub fn decrypt_chal(slice: &mut [u8], pwd: &str)
     let mut bfecb = BlowfishEcbDec::new_from_slice(&(key[0..16])).unwrap();
 
     for i in 0..(VTUN_CHAL_SIZE/8) {
-        bfecb.decrypt_block_mut(<&mut Block<BlowfishEcbDec>>::from(&mut slice[i * 8..(i + 1) * 8]));
+        bfecb.decrypt_block(<&mut Block<BlowfishEcbDec>>::try_from(&mut slice[i * 8..(i + 1) * 8]).unwrap());
     }
 }

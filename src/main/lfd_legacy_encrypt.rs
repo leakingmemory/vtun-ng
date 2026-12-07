@@ -38,7 +38,7 @@
  * several improvements and modifications.
  */
 use blowfish::Blowfish;
-use cipher::{Block, BlockDecryptMut, BlockEncryptMut, KeyInit};
+use cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyInit};
 use ecb::{Decryptor, Encryptor};
 use crate::{lfd_mod, linkfd, vtun_host};
 use crate::linkfd::{LfdModFactory};
@@ -117,7 +117,7 @@ impl linkfd::LfdMod for LfdLegacyEncrypt {
                 data[j] = buf[i* BLOCKSIZE +j];
             }
             let mut block = Block::<BlowfishEcbEnc>::from(data);
-            self.ctx_enc.encrypt_block_mut(&mut block);
+            self.ctx_enc.encrypt_block(&mut block);
             for j in 0..BLOCKSIZE {
                 buf[i* BLOCKSIZE +j] = block[j];
             }
@@ -133,7 +133,7 @@ impl linkfd::LfdMod for LfdLegacyEncrypt {
                 data[j] = buf[i* BLOCKSIZE +j];
             }
             let mut block = Block::<BlowfishEcbDec>::from(data);
-            self.ctx_dec.decrypt_block_mut(&mut block);
+            self.ctx_dec.decrypt_block(&mut block);
             for j in 0..BLOCKSIZE {
                 buf[i* BLOCKSIZE +j] = block[j];
             }

@@ -2452,7 +2452,6 @@ fn test_context() -> VtunContext {
             fwall: None,
             iproute: None,
             svr_name: None,
-            svr_addr: None,
             bind_addr: VtunAddr {
                 name: None,
                 ip: None,

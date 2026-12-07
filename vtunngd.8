@@ -23,6 +23,9 @@ vtund \- VTun(Virtual Tunnel) daemon.
 .I -f file 
 ] 
 [ 
+.I -L address 
+] 
+[ 
 .I -P port 
 ]
 .LP
@@ -91,18 +94,25 @@ Run as the server (not available on no-MMU systems).
 .I -i
 Run as the inetd server.
 .TP
+.I -L address
+Listen for connections on the specified local
+.I address
+(an IPv4 address or a host name). By default vtund listens on all
+addresses. This option is equivalent to the 'bindaddr' option of the config
+file and takes precedence over it.
+.TP
 .I -P port
 Listen for connection on the specified
 .I port
 By default vtund listens on TCP port 5000. This options is equivalent to 
-the 'port' option of config file.
+the 'port' option of config file and takes precedence over it.
 .SS Client mode:
 .TP
 .I -P port
 Connect to the server on the specified
 .I port
 By default vtund connects to TCP port 5000. This options is equivalent to 
-the 'port' option of config file.
+the 'port' option of config file and takes precedence over it.
 .TP
 .I -p
 Reconnect to the server after connection termination. By default vtund will

@@ -30,6 +30,8 @@ use crate::vtun_host::VtunAddr;
  */
 #[derive(Clone, Default)]
 pub struct CmdlineOverrides {
+    /* Server listen address: an IPv4 address or a host name */
+    pub addr: Option<String>,
     pub port: Option<libc::c_int>,
     pub timeout: Option<libc::c_int>,
     pub persist: bool
@@ -37,6 +39,21 @@ pub struct CmdlineOverrides {
 
 impl CmdlineOverrides {
     pub fn apply(&self, vtun: &mut VtunOpts) {
+        if let Some(ref addr) = self.addr {
+            /* Replaces any address (or interface) from the config's bindaddr */
+            match addr.parse::<std::net::Ipv4Addr>() {
+                Ok(ip) => {
+                    vtun.bind_addr.ip = Some(ip.to_string());
+                    vtun.bind_addr.name = None;
+                    vtun.bind_addr.type_ = 0;
+                },
+                Err(_) => {
+                    vtun.bind_addr.name = Some(addr.clone());
+                    vtun.bind_addr.ip = None;
+                    vtun.bind_addr.type_ = lfd_mod::VTUN_ADDR_NAME;
+                }
+            }
+        }
         if let Some(port) = self.port {
             vtun.bind_addr.port = port;
         }
@@ -72,7 +89,6 @@ pub fn get_test_context() -> VtunContext {
             fwall: None,
             iproute: None,
             svr_name: None,
-            svr_addr: None,
             bind_addr: VtunAddr {
                 name: None,
                 ip: None,
@@ -154,6 +170,7 @@ mod tests {
     fn cmdline_overrides_config_options() {
         let mut ctx = get_test_context();
         ctx.cmdline = CmdlineOverrides {
+            addr: None,
             port: Some(7000),
             timeout: Some(20),
             persist: true
@@ -162,6 +179,44 @@ mod tests {
         assert_eq!(ctx.vtun.bind_addr.port, 7000);
         assert_eq!(ctx.vtun.timeout, 20);
         assert_eq!(ctx.vtun.persist, 1);
+    }
+
+    const CONFIG_WITH_BINDADDR_IFACE: &str = "options {
+        bindaddr {
+            iface eth0;
+        };
+    };";
+
+    #[test]
+    fn config_bindaddr_applies_without_cmdline() {
+        let mut ctx = get_test_context();
+        load(&mut ctx, CONFIG_WITH_BINDADDR_IFACE);
+        assert_eq!(ctx.vtun.bind_addr.type_, lfd_mod::VTUN_ADDR_IFACE);
+        assert_eq!(ctx.vtun.bind_addr.name.as_deref(), Some("eth0"));
+    }
+
+    #[test]
+    fn cmdline_ipv4_listen_address_overrides_config_bindaddr() {
+        let mut ctx = get_test_context();
+        ctx.cmdline.addr = Some("10.1.2.3".to_string());
+        load(&mut ctx, CONFIG_WITH_BINDADDR_IFACE);
+        assert_eq!(ctx.vtun.bind_addr.type_, 0);
+        assert_eq!(ctx.vtun.bind_addr.name, None);
+        assert_eq!(ctx.vtun.bind_addr.ip.as_deref(), Some("10.1.2.3"));
+    }
+
+    #[test]
+    fn cmdline_hostname_listen_address_overrides_config_bindaddr() {
+        let mut ctx = get_test_context();
+        ctx.cmdline.addr = Some("vpn.example.org".to_string());
+        load(&mut ctx, "options {
+            bindaddr {
+                addr 192.168.0.1;
+            };
+        };");
+        assert_eq!(ctx.vtun.bind_addr.type_, lfd_mod::VTUN_ADDR_NAME);
+        assert_eq!(ctx.vtun.bind_addr.name.as_deref(), Some("vpn.example.org"));
+        assert_eq!(ctx.vtun.bind_addr.ip, None);
     }
 
     #[test]

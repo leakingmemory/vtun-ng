@@ -50,7 +50,6 @@ pub struct VtunOpts {
     pub iproute: Option<String>, /* iproute command */
 
     pub svr_name: Option<String>, /* Server's host name */
-    pub svr_addr: Option<String>, /* Server's address (string) */
     pub bind_addr: vtun_host::VtunAddr, /* Server should listen on this address */
     pub svr_type: libc::c_int, /* Server mode */
     pub syslog: libc::c_int, /* Facility to log messages to syslog under */
@@ -78,7 +77,6 @@ impl VtunOpts {
             iproute: None,
 
             svr_name: None,
-            svr_addr: None,
             bind_addr: vtun_host::VtunAddr::new(),
             svr_type: -1,
             syslog: LOG_DAEMON,

@@ -148,7 +148,7 @@ fn main() -> Result<(), exitcode::ErrorCode>
     opts.optflag("i", "inetd", "run as inetd");
     opts.optflag("s", "server", "run as server");
     opts.optopt("P", "port", "listen port", "PORT");
-    opts.optopt("L", "local", "local address", "ADDR");
+    opts.optopt("L", "local", "listen address (server mode)", "ADDR");
     opts.optopt("f", "config", "config file", "FILE");
     opts.optopt("z", "pid-file", "pid file", "FILE");
     opts.optopt("t", "timeout", "timeout", "SEC");
@@ -210,7 +210,13 @@ fn main() -> Result<(), exitcode::ErrorCode>
     }
     match matches.opt_str("L") {
         Some(str) => {
-            ctx.vtun.svr_addr = Some(str);
+            /* The listener is IPv4 only */
+            if str.is_empty() || str.parse::<std::net::Ipv6Addr>().is_ok() {
+                let msg = format!("Invalid listen address: {}", str);
+                ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
+                return exitcode::ExitCode::from_code(1).get_exit_code();
+            }
+            ctx.cmdline.addr = Some(str);
         },
         None => {}
     }

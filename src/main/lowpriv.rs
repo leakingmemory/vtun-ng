@@ -470,7 +470,7 @@ fn setgid(ctx: &VtunContext) -> Result<(), ()> {
 
 #[cfg(target_os = "freebsd")]
 fn drop_caps(ctx: &VtunContext, is_root: bool, will_setuid: bool) -> Result<(), ()> {
-    if (!is_root || !will_setuid) {
+    if !is_root || !will_setuid {
         if (unsafe { libc::cap_enter() } < 0) {
             ctx.syslog(
                 lfd_mod::LOG_ERR,
@@ -515,7 +515,9 @@ struct CapData {
     padding: [u32; 8],
 }
 
+#[cfg(target_os = "linux")]
 const CAP_SETGID: u32 = 6;
+#[cfg(target_os = "linux")]
 const CAP_SETUID: u32 = 7;
 
 #[cfg(target_os = "linux")]

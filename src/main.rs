@@ -1,104 +1,104 @@
 /*
-    VTun - Virtual Tunnel over TCP/IP network.
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky.
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 
-#[path = "main/cfg_file.rs"]
-mod cfg_file;
-#[path = "main/server.rs"]
-mod server;
-#[path = "main/client.rs"]
-mod client;
-#[path = "main/challenge.rs"]
-mod challenge;
 #[path = "main/auth.rs"]
 mod auth;
-#[path = "main/lfd_mod.rs"]
-mod lfd_mod;
-#[path = "main/setproctitle.rs"]
-mod setproctitle;
-#[path = "main/lfd_legacy_encrypt.rs"]
-mod lfd_legacy_encrypt;
-#[path = "main/lfd_lzo.rs"]
-mod lfd_lzo;
-#[path = "main/lfd_zlib.rs"]
-mod lfd_zlib;
-#[path = "main/lfd_shaper.rs"]
-mod lfd_shaper;
-#[path = "main/linkfd.rs"]
-mod linkfd;
+#[path = "main/auth2.rs"]
+mod auth2;
+#[path = "main/cfg_file.rs"]
+mod cfg_file;
+#[path = "main/challenge.rs"]
+mod challenge;
+#[path = "main/challenge2.rs"]
+mod challenge2;
+#[path = "main/client.rs"]
+mod client;
+#[cfg(test)]
+#[path = "main/crypto_compat_tests.rs"]
+mod crypto_compat_tests;
 #[path = "main/driver.rs"]
 mod driver;
-#[path = "main/pipe_dev.rs"]
-mod pipe_dev;
-#[path = "main/pty_dev.rs"]
-mod pty_dev;
-#[path = "main/tun_dev.rs"]
-mod tun_dev;
-#[path = "main/tcp_proto.rs"]
-mod tcp_proto;
-#[path = "main/udp_proto.rs"]
-mod udp_proto;
-#[path = "main/tunnel.rs"]
-mod tunnel;
-#[path = "main/libfuncs.rs"]
-mod libfuncs;
-#[path = "main/lock.rs"]
-mod lock;
-#[path = "main/netlib.rs"]
-mod netlib;
-#[path = "main/vtun_host.rs"]
-mod vtun_host;
-#[path = "main/lexer.rs"]
-mod lexer;
-#[path = "main/mainvtun.rs"]
-mod mainvtun;
-#[path = "main/syslog.rs"]
-mod syslog;
-#[path = "main/filedes.rs"]
-mod filedes;
-#[path = "main/fdselect.rs"]
-mod fdselect;
 #[path = "main/exitcode.rs"]
 mod exitcode;
+#[path = "main/fdselect.rs"]
+mod fdselect;
+#[path = "main/filedes.rs"]
+mod filedes;
+#[path = "main/lexer.rs"]
+mod lexer;
+#[path = "main/lfd_gcm_encrypt.rs"]
+mod lfd_gcm_encrypt;
 #[path = "main/lfd_generic_encrypt.rs"]
 mod lfd_generic_encrypt;
 #[path = "main/lfd_iv_encrypt.rs"]
 mod lfd_iv_encrypt;
 #[path = "main/lfd_iv_stream_encrypt.rs"]
 mod lfd_iv_stream_encrypt;
-#[path = "main/challenge2.rs"]
-mod challenge2;
-#[path = "main/auth2.rs"]
-mod auth2;
+#[path = "main/lfd_legacy_encrypt.rs"]
+mod lfd_legacy_encrypt;
+#[path = "main/lfd_lzo.rs"]
+mod lfd_lzo;
+#[path = "main/lfd_mod.rs"]
+mod lfd_mod;
+#[path = "main/lfd_shaper.rs"]
+mod lfd_shaper;
+#[path = "main/lfd_zlib.rs"]
+mod lfd_zlib;
+#[path = "main/libfuncs.rs"]
+mod libfuncs;
+#[path = "main/linkfd.rs"]
+mod linkfd;
+#[path = "main/lock.rs"]
+mod lock;
 #[path = "main/lowpriv.rs"]
 mod lowpriv;
-#[path = "main/lfd_gcm_encrypt.rs"]
-mod lfd_gcm_encrypt;
-#[cfg(test)]
-#[path = "main/crypto_compat_tests.rs"]
-mod crypto_compat_tests;
+#[path = "main/mainvtun.rs"]
+mod mainvtun;
+#[path = "main/netlib.rs"]
+mod netlib;
+#[path = "main/pipe_dev.rs"]
+mod pipe_dev;
+#[path = "main/pty_dev.rs"]
+mod pty_dev;
+#[path = "main/server.rs"]
+mod server;
+#[path = "main/setproctitle.rs"]
+mod setproctitle;
+#[path = "main/syslog.rs"]
+mod syslog;
+#[path = "main/tcp_proto.rs"]
+mod tcp_proto;
+#[path = "main/tun_dev.rs"]
+mod tun_dev;
+#[path = "main/tunnel.rs"]
+mod tunnel;
+#[path = "main/udp_proto.rs"]
+mod udp_proto;
+#[path = "main/vtun_host.rs"]
+mod vtun_host;
 
-use std::io::{Write, Read};
-use std::{env};
-use getopts::Options;
 use crate::filedes::FileDes;
 use crate::mainvtun::VtunContext;
 use crate::syslog::SyslogObject;
+use getopts::Options;
+use std::env;
+use std::io::{Read, Write};
 
 const VTUN_PORT: libc::c_int = 5000;
 const VTUN_TIMEOUT: libc::c_int = 30;
@@ -106,8 +106,7 @@ const VTUN_TIMEOUT: libc::c_int = 30;
 const VTUN_CONFIG_FILE: &'static str = env!("VTUN_CONFIG_FILE");
 const VTUN_PID_FILE: &'static str = env!("VTUN_PID_FILE");
 
-fn main() -> Result<(), exitcode::ErrorCode>
-{
+fn main() -> Result<(), exitcode::ErrorCode> {
     setproctitle::init_title();
 
     /* Configure default settings */
@@ -120,7 +119,7 @@ fn main() -> Result<(), exitcode::ErrorCode>
         config: None,
         vtun: lfd_mod::VtunOpts::new(),
         cmdline: mainvtun::CmdlineOverrides::default(),
-        is_rmt_fd_connected: true
+        is_rmt_fd_connected: true,
     };
     {
         let cfg = format!("{}", VTUN_CONFIG_FILE);
@@ -134,10 +133,16 @@ fn main() -> Result<(), exitcode::ErrorCode>
     ctx.vtun.iproute = Some("/sbin/ip".to_string());
 
     ctx.vtun.bind_addr.port = -1;
-    ctx.vtun.syslog   = libc::LOG_DAEMON;
+    ctx.vtun.syslog = libc::LOG_DAEMON;
 
     /* Start logging to syslog and stderr */
-    unsafe { libc::openlog("vtunngd\0".as_ptr() as *mut libc::c_char, libc::LOG_PID | libc::LOG_NDELAY | libc::LOG_PERROR, libc::LOG_DAEMON); }
+    unsafe {
+        libc::openlog(
+            "vtunngd\0".as_ptr() as *mut libc::c_char,
+            libc::LOG_PID | libc::LOG_NDELAY | libc::LOG_PERROR,
+            libc::LOG_DAEMON,
+        );
+    }
 
     let args: Vec<String> = env::args().collect();
     let program = args[0].clone();
@@ -160,19 +165,25 @@ fn main() -> Result<(), exitcode::ErrorCode>
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(_) => {
-            unsafe { libc::closelog(); }
+            unsafe {
+                libc::closelog();
+            }
             print_usage(&program, opts);
             return exitcode::ExitCode::from_code(1).get_exit_code();
         }
     };
     if matches.opt_present("h") {
-        unsafe { libc::closelog(); }
+        unsafe {
+            libc::closelog();
+        }
         print_usage(&program, opts);
         return Ok(());
     }
     if matches.opt_present("license") {
         let license = include_str!("../license.txt");
-        unsafe { libc::closelog(); }
+        unsafe {
+            libc::closelog();
+        }
         println!("{}", license);
         return Ok(());
     }
@@ -182,12 +193,16 @@ fn main() -> Result<(), exitcode::ErrorCode>
         let mut s = String::new();
         match decoder.read_to_string(&mut s) {
             Ok(_) => {
-                unsafe { libc::closelog(); }
+                unsafe {
+                    libc::closelog();
+                }
                 println!("{}", s);
                 return Ok(());
-            },
+            }
             Err(e) => {
-                unsafe { libc::closelog(); }
+                unsafe {
+                    libc::closelog();
+                }
                 eprintln!("Error decompressing licenses: {}", e);
                 return exitcode::ExitCode::from_code(1).get_exit_code();
             }
@@ -217,7 +232,7 @@ fn main() -> Result<(), exitcode::ErrorCode>
                 return exitcode::ExitCode::from_code(1).get_exit_code();
             }
             ctx.cmdline.addr = Some(str);
-        },
+        }
         None => {}
     }
     match matches.opt_str("P") {
@@ -234,7 +249,7 @@ fn main() -> Result<(), exitcode::ErrorCode>
     match matches.opt_str("f") {
         Some(str) => {
             ctx.vtun.cfg_file = Some(str);
-        },
+        }
         None => {}
     }
     match matches.opt_str("z") {
@@ -265,15 +280,19 @@ fn main() -> Result<(), exitcode::ErrorCode>
         ctx.vtun.quiet = 1;
     }
     match mainvtun::reread_config(&mut ctx) {
-        Ok(_) => {},
-        Err(e) => return e.get_exit_code()
+        Ok(_) => {}
+        Err(e) => return e.get_exit_code(),
     };
 
     if ctx.vtun.syslog != libc::LOG_DAEMON {
         /* Restart logging to syslog using specified facility  */
         unsafe {
             libc::closelog();
-            libc::openlog("vtunngd\0".as_ptr() as *mut libc::c_char, libc::LOG_PID | libc::LOG_NDELAY | libc::LOG_PERROR, ctx.vtun.syslog);
+            libc::openlog(
+                "vtunngd\0".as_ptr() as *mut libc::c_char,
+                libc::LOG_PID | libc::LOG_NDELAY | libc::LOG_PERROR,
+                ctx.vtun.syslog,
+            );
         }
     }
 
@@ -292,15 +311,20 @@ fn main() -> Result<(), exitcode::ErrorCode>
 
         host = match match ctx.config {
             Some(ref config) => config.find_host(hst.as_str()),
-            None => None
+            None => None,
         } {
             Some(host) => Some(host.clone()),
-            None => None
+            None => None,
         };
         if host.is_none() {
-            let msg = format!("Host {} not found in {}",
-                              hst.as_str(),
-                              match ctx.vtun.cfg_file {Some(ref s) => s.as_str(), None => "<none>"});
+            let msg = format!(
+                "Host {} not found in {}",
+                hst.as_str(),
+                match ctx.vtun.cfg_file {
+                    Some(ref s) => s.as_str(),
+                    None => "<none>",
+                }
+            );
             ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
             return exitcode::ExitCode::from_code(1).get_exit_code();
         }
@@ -326,7 +350,7 @@ fn main() -> Result<(), exitcode::ErrorCode>
         lfd_mod::VTUN_INETD => {
             sock = FileDes::clone_stdin();
             dofork = false;
-        },
+        }
         _ => {
             ctx.vtun.svr_type = lfd_mod::VTUN_STAND_ALONE;
         }
@@ -334,7 +358,7 @@ fn main() -> Result<(), exitcode::ErrorCode>
 
     if daemon {
         if dofork && unsafe { libc::fork() } != 0 {
-            return Ok(())
+            return Ok(());
         }
 
         /* Direct stdin,stdout,stderr to '/dev/null' */
@@ -349,13 +373,16 @@ fn main() -> Result<(), exitcode::ErrorCode>
             libc::close(fd);
         }
 
-        unsafe { libc::setsid(); }
+        unsafe {
+            libc::setsid();
+        }
 
-        unsafe { libc::chdir("/\0".as_ptr() as *mut libc::c_char); }
+        unsafe {
+            libc::chdir("/\0".as_ptr() as *mut libc::c_char);
+        }
     }
 
     let result = if svr {
-
         setproctitle::set_title("vtunngd[s]: ");
 
         if ctx.vtun.svr_type == lfd_mod::VTUN_STAND_ALONE {
@@ -364,20 +391,22 @@ fn main() -> Result<(), exitcode::ErrorCode>
 
         match server::server_rs(&mut ctx, sock) {
             Ok(_) => Ok(()),
-            Err(exitcode) => exitcode.get_exit_code()
+            Err(exitcode) => exitcode.get_exit_code(),
         }
     } else {
         setproctitle::set_title("vtunngd[c]: ");
         match match host {
             Some(ref mut host) => client::client_rs(&mut ctx, host),
-            None => Ok(())
+            None => Ok(()),
         } {
             Ok(_) => Ok(()),
-            Err(exitcode) => exitcode.get_exit_code()
+            Err(exitcode) => exitcode.get_exit_code(),
         }
     };
 
-    unsafe { libc::closelog(); }
+    unsafe {
+        libc::closelog();
+    }
 
     result
 }
@@ -386,28 +415,33 @@ fn main() -> Result<(), exitcode::ErrorCode>
  * Very simple PID file creation function. Used by server.
  * Overrides existing file.
  */
-fn write_pid(ctx: &VtunContext)
-{
-    let mut f = match std::fs::File::create(match ctx.vtun.pid_file {Some(ref pidfile) => pidfile.as_str(), None => VTUN_PID_FILE}) {
+fn write_pid(ctx: &VtunContext) {
+    let mut f = match std::fs::File::create(match ctx.vtun.pid_file {
+        Some(ref pidfile) => pidfile.as_str(),
+        None => VTUN_PID_FILE,
+    }) {
         Ok(f) => f,
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR,"Can't write PID file");
+            ctx.syslog(lfd_mod::LOG_ERR, "Can't write PID file");
             return;
-        },
+        }
     };
 
     let pid = unsafe { libc::getpid() };
     let pid = format!("{}", pid);
     match f.write_all(pid.as_bytes()) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR,"Can't write to PID file");
+            ctx.syslog(lfd_mod::LOG_ERR, "Can't write to PID file");
             return;
         }
     };
 }
 
 fn print_usage(program: &str, opts: Options) {
-    let brief = format!("Usage:\n server: {} -s [options]\n client: {} [options] CONFIGNAME REMOTEADDR\n", program, program);
+    let brief = format!(
+        "Usage:\n server: {} -s [options]\n client: {} [options] CONFIGNAME REMOTEADDR\n",
+        program, program
+    );
     print!("{}", opts.usage(&brief));
 }

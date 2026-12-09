@@ -1,28 +1,27 @@
 /*
-    VTun - Virtual Tunnel over TCP/IP network.
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky.
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 
-use crate::{lfd_mod, linkfd};
 use crate::filedes::FileDes;
 use crate::tunnel::VtunCmd;
+use crate::{lfd_mod, linkfd};
 
-#[derive(Clone)]
-#[derive(Copy)]
+#[derive(Clone, Copy)]
 pub struct RequiresFlags(u32);
 
 impl RequiresFlags {
@@ -66,7 +65,7 @@ pub struct VtunSopt {
     pub lport: libc::c_int,
     pub raddr: Option<String>,
     pub rport: libc::c_int,
-    pub host: Option<String>
+    pub host: Option<String>,
 }
 
 impl VtunSopt {
@@ -77,7 +76,7 @@ impl VtunSopt {
             lport: 0,
             raddr: None,
             rport: 0,
-            host: None
+            host: None,
         }
     }
 }
@@ -151,21 +150,18 @@ impl VtunHost {
             requires: RequiresFlags::NONE,
         }
     }
-    pub fn clear_nat_hack_server(&mut self)
-    {
+    pub fn clear_nat_hack_server(&mut self) {
         self.flags = self.flags & !lfd_mod::VTUN_NAT_HACK_CLIENT;
     }
 
-    pub fn clear_nat_hack_client(&mut self)
-    {
+    pub fn clear_nat_hack_client(&mut self) {
         self.flags = self.flags & !lfd_mod::VTUN_NAT_HACK_SERVER;
     }
 
-    pub fn host_name(&self) -> &str
-    {
+    pub fn host_name(&self) -> &str {
         match &self.host {
             Some(host) => host.as_str(),
-            None => ""
+            None => "",
         }
     }
 }

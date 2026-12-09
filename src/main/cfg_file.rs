@@ -1,22 +1,17 @@
 /*
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 
-use std::{fs};
-use std::rc::{Rc, Weak};
-use std::sync::Mutex;
-use logos::Logos;
-use crate::{lfd_mod, linkfd, vtun_host};
 use crate::lexer::Token;
 #[cfg(test)]
 use crate::lfd_mod::VtunOpts;
@@ -25,14 +20,24 @@ use crate::mainvtun::VtunContext;
 use crate::syslog::SyslogObject;
 use crate::tunnel::VtunCmd;
 use crate::vtun_host::{VtunAddr, VtunHost};
+use crate::{lfd_mod, linkfd, vtun_host};
+use logos::Logos;
+use std::fs;
+use std::rc::{Rc, Weak};
+use std::sync::Mutex;
 
 pub struct VtunConfigRoot {
-    pub host_list: Vec<VtunHost>
+    pub host_list: Vec<VtunHost>,
 }
 
 trait ParsingContext {
     fn set_failed(&mut self, ctx: &VtunContext);
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>>;
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>>;
     fn end_of_file_ok(&self) -> bool {
         false
     }
@@ -42,7 +47,7 @@ struct RootParsingContext {
     pub failed: bool,
     pub default_ctx: Vec<Rc<Mutex<KwDefaultParsingContext>>>,
     pub ident_ctx: Vec<Rc<Mutex<RootIdentParsingContext>>>,
-    pub options_ctx: Vec<Rc<Mutex<KwOptionsParsingContext>>>
+    pub options_ctx: Vec<Rc<Mutex<KwOptionsParsingContext>>>,
 }
 
 impl RootParsingContext {
@@ -51,7 +56,7 @@ impl RootParsingContext {
             failed: false,
             default_ctx: Vec::new(),
             ident_ctx: Vec::new(),
-            options_ctx: Vec::new()
+            options_ctx: Vec::new(),
         }
     }
     fn apply(&self, ctx: &mut VtunContext) {
@@ -67,7 +72,7 @@ impl RootParsingContext {
             let ident_ctx = ident_ctx.lock().unwrap();
             let host_ctx = match ident_ctx.host_ctx {
                 Some(ref host_ctx) => host_ctx.lock().unwrap(),
-                None => continue
+                None => continue,
             };
             let mut host = VtunHost::new();
             host.host = Some(ident_ctx.identifier.clone());
@@ -75,45 +80,56 @@ impl RootParsingContext {
                 let default_ctx = default_ctx.lock().unwrap();
                 let host_ctx = match default_ctx.host_ctx {
                     Some(ref host_ctx) => host_ctx.lock().unwrap(),
-                    None => continue
+                    None => continue,
                 };
                 host_ctx.apply(ctx, &mut host);
             }
             host_ctx.apply(ctx, &mut host);
             if (host.flags & VTUN_ENCRYPT) != 0 {
-                if (host.requires & vtun_host::RequiresFlags::INTEGRITY_PROTECTION) != 0 &&
-                    (host.requires & vtun_host::RequiresFlags::CLIENT_ONLY) == 0 &&
-                    match host.cipher {
+                if (host.requires & vtun_host::RequiresFlags::INTEGRITY_PROTECTION) != 0
+                    && (host.requires & vtun_host::RequiresFlags::CLIENT_ONLY) == 0
+                    && match host.cipher {
                         lfd_mod::VTUN_ENC_AES128GCM => false,
                         lfd_mod::VTUN_ENC_AES256GCM => false,
                         lfd_mod::VTUN_ENC_AES128GCMSIV => false,
                         lfd_mod::VTUN_ENC_AES256GCMSIV => false,
                         lfd_mod::VTUN_ENC_CHACHA20POLY1305 => false,
-                        _ => true
-                    } {
+                        _ => true,
+                    }
+                {
                     let msg = format!("Host config {} requires integrity protection but configured with a cipher that does not check integrity. Not suitable for server. Setting client only.", match host.host {
                         Some(ref str) => str.as_str(),
                         None => ""
                     });
                     ctx.syslog(lfd_mod::LOG_WARNING, msg.as_str());
-                    let msg = format!("Host config {} is automatically client only.", match host.host {
-                        Some(ref str) => str.as_str(),
-                        None => ""
-                    });
+                    let msg = format!(
+                        "Host config {} is automatically client only.",
+                        match host.host {
+                            Some(ref str) => str.as_str(),
+                            None => "",
+                        }
+                    );
                     ctx.syslog(lfd_mod::LOG_WARNING, msg.as_str());
                     host.requires = host.requires | vtun_host::RequiresFlags::CLIENT_ONLY;
                 }
-            } else if (host.requires & (vtun_host::RequiresFlags::ENCRYPTION | vtun_host::RequiresFlags::INTEGRITY_PROTECTION)) != 0 &&
-                (host.requires & vtun_host::RequiresFlags::CLIENT_ONLY) == 0 {
+            } else if (host.requires
+                & (vtun_host::RequiresFlags::ENCRYPTION
+                    | vtun_host::RequiresFlags::INTEGRITY_PROTECTION))
+                != 0
+                && (host.requires & vtun_host::RequiresFlags::CLIENT_ONLY) == 0
+            {
                 let msg = format!("Host config {} requires encryption and/or integrity protection but configured without appropriate type of encryption. Not suitable for server. Setting client only.", match host.host {
                     Some(ref str) => str.as_str(),
                     None => ""
                 });
                 ctx.syslog(lfd_mod::LOG_WARNING, msg.as_str());
-                let msg = format!("Host config {} is automatically client only.", match host.host {
-                    Some(ref str) => str.as_str(),
-                    None => ""
-                });
+                let msg = format!(
+                    "Host config {} is automatically client only.",
+                    match host.host {
+                        Some(ref str) => str.as_str(),
+                        None => "",
+                    }
+                );
                 ctx.syslog(lfd_mod::LOG_WARNING, msg.as_str());
                 host.requires = host.requires | vtun_host::RequiresFlags::CLIENT_ONLY;
             }
@@ -127,23 +143,31 @@ impl ParsingContext for RootParsingContext {
         ctx.syslog(lfd_mod::LOG_ERR, "Parse error in config file");
         self.failed = true;
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwDefault => {
                 let default_ctx = Rc::new(Mutex::new(KwDefaultParsingContext::new(Rc::clone(ctx))));
                 self.default_ctx.push(default_ctx.clone());
                 Some(default_ctx)
-            },
+            }
             Token::Ident(identifier) => {
-                let ident_ctx = Rc::new(Mutex::new(RootIdentParsingContext::new(Rc::clone(ctx), identifier.as_str())));
+                let ident_ctx = Rc::new(Mutex::new(RootIdentParsingContext::new(
+                    Rc::clone(ctx),
+                    identifier.as_str(),
+                )));
                 self.ident_ctx.push(ident_ctx.clone());
                 Some(ident_ctx)
-            },
+            }
             Token::KwOptions => {
                 let options_ctx = Rc::new(Mutex::new(KwOptionsParsingContext::new(Rc::clone(ctx))));
                 self.options_ctx.push(options_ctx.clone());
                 Some(options_ctx)
-            },
+            }
             Token::Semicolon => None,
             _ => {
                 vtunctx.syslog(lfd_mod::LOG_ERR, "Unexpected token in config");
@@ -157,7 +181,7 @@ impl ParsingContext for RootParsingContext {
     }
 }
 
-fn cipher_from_string(str: &str) -> Result<i32,()> {
+fn cipher_from_string(str: &str) -> Result<i32, ()> {
     let cipher = match str {
         "blowfish128ecb" => lfd_mod::VTUN_ENC_BF128ECB,
         "blowfish128cbc" => lfd_mod::VTUN_ENC_BF128CBC,
@@ -183,21 +207,21 @@ fn cipher_from_string(str: &str) -> Result<i32,()> {
 
         "oldblowfish128ecb" => lfd_mod::VTUN_LEGACY_ENCRYPT,
 
-        _ => return Err(())
+        _ => return Err(()),
     };
     Ok(cipher)
 }
 
 struct KwDefaultParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
-    pub host_ctx: Option<Rc<Mutex<HostConfigParsingContext>>>
+    pub host_ctx: Option<Rc<Mutex<HostConfigParsingContext>>>,
 }
 
 impl KwDefaultParsingContext {
     pub fn new(parent: Rc<Mutex<dyn ParsingContext>>) -> Self {
         Self {
             parent: Rc::downgrade(&parent),
-            host_ctx: None
+            host_ctx: None,
         }
     }
 }
@@ -210,17 +234,22 @@ impl ParsingContext for KwDefaultParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::LBrace => {
                 let parent = match self.parent.upgrade() {
                     Some(parent) => parent,
-                    None => Rc::clone(ctx)
+                    None => Rc::clone(ctx),
                 };
                 let host_ctx = Rc::new(Mutex::new(HostConfigParsingContext::new(parent)));
                 self.host_ctx = Some(host_ctx.clone());
                 Some(host_ctx)
-            },
+            }
             _ => {
                 let msg = format!("Expected {{ afer default");
                 vtunctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
@@ -234,7 +263,7 @@ impl ParsingContext for KwDefaultParsingContext {
 struct RootIdentParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     identifier: String,
-    pub host_ctx: Option<Rc<Mutex<HostConfigParsingContext>>>
+    pub host_ctx: Option<Rc<Mutex<HostConfigParsingContext>>>,
 }
 
 impl RootIdentParsingContext {
@@ -242,7 +271,7 @@ impl RootIdentParsingContext {
         Self {
             parent: Rc::downgrade(&parent),
             identifier: identifier.to_string(),
-            host_ctx: None
+            host_ctx: None,
         }
     }
 }
@@ -256,17 +285,22 @@ impl ParsingContext for RootIdentParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::LBrace => {
                 let parent = match self.parent.upgrade() {
                     Some(parent) => parent,
-                    None => Rc::clone(ctx)
+                    None => Rc::clone(ctx),
                 };
                 let host_ctx = Rc::new(Mutex::new(HostConfigParsingContext::new(parent)));
                 self.host_ctx = Some(host_ctx.clone());
                 Some(host_ctx)
-            },
+            }
             _ => {
                 let msg = format!("Expected {{ afer {}", self.identifier);
                 vtunctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
@@ -295,7 +329,7 @@ struct HostConfigParsingContext {
     pub keep_ctx: Option<Rc<Mutex<BoolOptionParsingContext>>>,
     pub stat_ctx: Option<Rc<Mutex<BoolOptionParsingContext>>>,
     pub requires_ctx: Option<Rc<Mutex<KwRequiresParsingContext>>>,
-    pub accept_encrypt_ctx: Vec<Rc<Mutex<KwAcceptEncryptParsingContext>>>
+    pub accept_encrypt_ctx: Vec<Rc<Mutex<KwAcceptEncryptParsingContext>>>,
 }
 
 impl HostConfigParsingContext {
@@ -318,91 +352,91 @@ impl HostConfigParsingContext {
             keep_ctx: None,
             stat_ctx: None,
             requires_ctx: None,
-            accept_encrypt_ctx: Vec::new()
+            accept_encrypt_ctx: Vec::new(),
         }
     }
     pub fn apply(&self, ctx: &VtunContext, host: &mut VtunHost) {
         match self.compress_ctx {
-            None => {},
-            Some(ref compress_ctx) => compress_ctx.lock().unwrap().apply(host)
+            None => {}
+            Some(ref compress_ctx) => compress_ctx.lock().unwrap().apply(host),
         }
         match self.speed_ctx {
-            None => {},
+            None => {}
             Some(ref speed_ctx) => {
                 let speed_ctx = speed_ctx.lock().unwrap();
                 host.spd_out = speed_ctx.value;
             }
         }
         match self.passwd_ctx {
-            None => {},
+            None => {}
             Some(ref passwd_ctx) => {
                 let passwd_ctx = passwd_ctx.lock().unwrap();
                 host.passwd = Some(passwd_ctx.value.clone());
             }
         }
         match self.type_ctx {
-            None => {},
+            None => {}
             Some(ref type_ctx) => {
                 let type_ctx = type_ctx.lock().unwrap();
                 type_ctx.apply(host);
             }
         }
         match self.encrypt_ctx {
-            None => {},
+            None => {}
             Some(ref encrypt_ctx) => {
                 let encrypt_ctx = encrypt_ctx.lock().unwrap();
                 encrypt_ctx.apply(host);
             }
         }
         match self.keepalive_ctx {
-            None => {},
+            None => {}
             Some(ref keepalive_ctx) => {
                 let keepalive_ctx = keepalive_ctx.lock().unwrap();
                 keepalive_ctx.apply(host);
             }
         }
         match self.proto_ctx {
-            None => {},
+            None => {}
             Some(ref proto_ctx) => {
                 let proto_ctx = proto_ctx.lock().unwrap();
                 proto_ctx.apply(host);
             }
         }
         match self.up_ctx {
-            None => {},
-            Some(ref up_ctx) => up_ctx.lock().unwrap().apply(ctx, &mut host.up)
+            None => {}
+            Some(ref up_ctx) => up_ctx.lock().unwrap().apply(ctx, &mut host.up),
         }
         match self.down_ctx {
-            None => {},
-            Some(ref down_ctx) => down_ctx.lock().unwrap().apply(ctx, &mut host.down)
+            None => {}
+            Some(ref down_ctx) => down_ctx.lock().unwrap().apply(ctx, &mut host.down),
         }
         match self.srcaddr_ctx {
-            None => {},
-            Some(ref srcaddr_ctx) => srcaddr_ctx.lock().unwrap().apply(ctx, &mut host.src_addr)
+            None => {}
+            Some(ref srcaddr_ctx) => srcaddr_ctx.lock().unwrap().apply(ctx, &mut host.src_addr),
         }
         match self.device_ctx {
-            None => {},
+            None => {}
             Some(ref device_ctx) => {
                 let device_ctx = device_ctx.lock().unwrap();
                 host.dev = Some(device_ctx.value.clone());
             }
         }
         match self.nathack_ctx {
-            None => {},
+            None => {}
             Some(ref nathack_ctx) => {
                 let nathack_ctx = nathack_ctx.lock().unwrap();
                 nathack_ctx.apply(host);
             }
         }
         match self.persist_ctx {
-            None => {},
+            None => {}
             Some(ref persist_ctx) => {
                 let persist_ctx = persist_ctx.lock().unwrap();
                 host.persist = if persist_ctx.value { 1 } else { 0 };
             }
         }
         match self.keep_ctx {
-            None => {},
+            None => {}
             Some(ref keep_ctx) => {
                 let keep_ctx = keep_ctx.lock().unwrap();
                 if keep_ctx.value {
@@ -413,7 +447,7 @@ impl HostConfigParsingContext {
             }
         }
         match self.stat_ctx {
-            None => {},
+            None => {}
             Some(ref stat_ctx) => {
                 let stat_ctx = stat_ctx.lock().unwrap();
                 if stat_ctx.value {
@@ -424,7 +458,7 @@ impl HostConfigParsingContext {
             }
         }
         match self.requires_ctx {
-            None => {},
+            None => {}
             Some(ref requires_ctx) => {
                 let requires_ctx = requires_ctx.lock().unwrap();
                 host.requires = requires_ctx.flags.clone();
@@ -439,7 +473,7 @@ impl HostConfigParsingContext {
                         if !accepted_cipher.contains(cipher) {
                             accepted_cipher.push(cipher.clone());
                         }
-                    },
+                    }
                     None => {
                         host.accepted_cipher = Some(vec![cipher.clone()]);
                     }
@@ -457,75 +491,111 @@ impl ParsingContext for HostConfigParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwCompress => {
-                let compress_ctx = Rc::new(Mutex::new(CompressConfigParsingContext::new(Rc::clone(&ctx))));
+                let compress_ctx = Rc::new(Mutex::new(CompressConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                )));
                 self.compress_ctx = Some(compress_ctx.clone());
                 Some(compress_ctx)
-            },
+            }
             Token::KwSpeed => {
-                let speed_ctx = Rc::new(Mutex::new(IntegerOptionParsingContext::new(Rc::clone(&ctx), "speed")));
+                let speed_ctx = Rc::new(Mutex::new(IntegerOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "speed",
+                )));
                 self.speed_ctx = Some(speed_ctx.clone());
                 Some(speed_ctx)
-            },
+            }
             Token::KwPasswd => {
-                let passwd_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(Rc::clone(&ctx), "passwd")));
+                let passwd_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "passwd",
+                )));
                 self.passwd_ctx = Some(passwd_ctx.clone());
                 Some(passwd_ctx)
-            },
+            }
             Token::KwType => {
                 let type_ctx = Rc::new(Mutex::new(TypeConfigParsingContext::new(Rc::clone(&ctx))));
                 self.type_ctx = Some(type_ctx.clone());
                 Some(type_ctx)
-            },
+            }
             Token::KwProto => {
-                let proto_ctx = Rc::new(Mutex::new(ProtoConfigParsingContext::new(Rc::clone(&ctx))));
+                let proto_ctx =
+                    Rc::new(Mutex::new(ProtoConfigParsingContext::new(Rc::clone(&ctx))));
                 self.proto_ctx = Some(proto_ctx.clone());
                 Some(proto_ctx)
-            },
+            }
             Token::KwEncrypt => {
-                let encrypt_ctx = Rc::new(Mutex::new(EncryptConfigParsingContext::new(Rc::clone(&ctx))));
+                let encrypt_ctx = Rc::new(Mutex::new(EncryptConfigParsingContext::new(Rc::clone(
+                    &ctx,
+                ))));
                 self.encrypt_ctx = Some(encrypt_ctx.clone());
                 Some(encrypt_ctx)
-            },
+            }
             Token::KwKeepalive => {
-                let keepalive_ctx = Rc::new(Mutex::new(KeepaliveConfigParsingContext::new(Rc::clone(&ctx))));
+                let keepalive_ctx = Rc::new(Mutex::new(KeepaliveConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                )));
                 self.keepalive_ctx = Some(keepalive_ctx.clone());
                 Some(keepalive_ctx)
-            },
+            }
             Token::KwSrcaddr => {
-                let srcaddr_ctx = Rc::new(Mutex::new(KwBindaddrConfigParsingContext::new(Rc::clone(&ctx), "srcaddr")));
+                let srcaddr_ctx = Rc::new(Mutex::new(KwBindaddrConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "srcaddr",
+                )));
                 self.srcaddr_ctx = Some(srcaddr_ctx.clone());
                 Some(srcaddr_ctx)
-            },
+            }
             Token::KwDevice => {
-                let device_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(Rc::clone(&ctx), "device")));
+                let device_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "device",
+                )));
                 self.device_ctx = Some(device_ctx.clone());
                 Some(device_ctx)
-            },
+            }
             Token::KwNatHack => {
-                let nathack_ctx = Rc::new(Mutex::new(NatHackConfigParsingContext::new(Rc::clone(&ctx))));
+                let nathack_ctx = Rc::new(Mutex::new(NatHackConfigParsingContext::new(Rc::clone(
+                    &ctx,
+                ))));
                 self.nathack_ctx = Some(nathack_ctx.clone());
                 Some(nathack_ctx)
-            },
+            }
             Token::KwPersist => {
-                let persist_ctx = Rc::new(Mutex::new(BoolOptionParsingContext::new(Rc::clone(&ctx), "persist")));
+                let persist_ctx = Rc::new(Mutex::new(BoolOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "persist",
+                )));
                 self.persist_ctx = Some(persist_ctx.clone());
                 Some(persist_ctx)
-            },
+            }
             Token::KwKeep => {
-                let keep_ctx = Rc::new(Mutex::new(BoolOptionParsingContext::new(Rc::clone(&ctx), "keep")));
+                let keep_ctx = Rc::new(Mutex::new(BoolOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "keep",
+                )));
                 self.keep_ctx = Some(keep_ctx.clone());
                 Some(keep_ctx)
-            },
+            }
             Token::KwStat => {
-                let stat_ctx = Rc::new(Mutex::new(BoolOptionParsingContext::new(Rc::clone(&ctx), "stat")));
+                let stat_ctx = Rc::new(Mutex::new(BoolOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "stat",
+                )));
                 self.stat_ctx = Some(stat_ctx.clone());
                 Some(stat_ctx)
-            },
+            }
             Token::KwRequires => {
-                let requires_ctx = Rc::new(Mutex::new(KwRequiresParsingContext::new(Rc::clone(&ctx))));
+                let requires_ctx =
+                    Rc::new(Mutex::new(KwRequiresParsingContext::new(Rc::clone(&ctx))));
                 if self.requires_ctx.is_none() {
                     self.requires_ctx = Some(requires_ctx.clone());
                     Some(requires_ctx)
@@ -534,38 +604,45 @@ impl ParsingContext for HostConfigParsingContext {
                     self.set_failed(vtunctx);
                     None
                 }
-            },
+            }
             Token::KwAcceptEncrypt => {
-                let accept_encrypt_ctx = Rc::new(Mutex::new(KwAcceptEncryptParsingContext::new(Rc::clone(&ctx))));
+                let accept_encrypt_ctx = Rc::new(Mutex::new(KwAcceptEncryptParsingContext::new(
+                    Rc::clone(&ctx),
+                )));
                 self.accept_encrypt_ctx.push(accept_encrypt_ctx.clone());
                 Some(accept_encrypt_ctx)
-            },
-            Token::Ident(ident) => {
-                match ident.as_str() {
-                    "up" => {
-                        let up_ctx = Rc::new(Mutex::new(KwUpDownParsingContext::new(Rc::clone(&ctx), "up")));
-                        self.up_ctx = Some(up_ctx.clone());
-                        Some(up_ctx)
-                    },
-                    "down" => {
-                        let down_ctx = Rc::new(Mutex::new(KwUpDownParsingContext::new(Rc::clone(&ctx), "down")));
-                        self.down_ctx = Some(down_ctx.clone());
-                        Some(down_ctx)
-                    },
-                    _ => {
-                        let msg = format!("Unexpected token '{}' in host configuration section", ident);
-                        vtunctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
-                        self.set_failed(vtunctx);
-                        None
-                    }
-                }
             }
-            Token::Semicolon => None,
-            Token::RBrace => {
-                self.parent.upgrade()
+            Token::Ident(ident) => match ident.as_str() {
+                "up" => {
+                    let up_ctx = Rc::new(Mutex::new(KwUpDownParsingContext::new(
+                        Rc::clone(&ctx),
+                        "up",
+                    )));
+                    self.up_ctx = Some(up_ctx.clone());
+                    Some(up_ctx)
+                }
+                "down" => {
+                    let down_ctx = Rc::new(Mutex::new(KwUpDownParsingContext::new(
+                        Rc::clone(&ctx),
+                        "down",
+                    )));
+                    self.down_ctx = Some(down_ctx.clone());
+                    Some(down_ctx)
+                }
+                _ => {
+                    let msg = format!("Unexpected token '{}' in host configuration section", ident);
+                    vtunctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
+                    self.set_failed(vtunctx);
+                    None
+                }
             },
+            Token::Semicolon => None,
+            Token::RBrace => self.parent.upgrade(),
             _ => {
-                vtunctx.syslog(lfd_mod::LOG_ERR, "Unexpected token in host configuration section");
+                vtunctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Unexpected token in host configuration section",
+                );
                 self.set_failed(vtunctx);
                 None
             }
@@ -577,7 +654,7 @@ struct CompressConfigParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     compress_type: i32,
     separator: bool,
-    compress_level: i32
+    compress_level: i32,
 }
 
 impl CompressConfigParsingContext {
@@ -586,7 +663,7 @@ impl CompressConfigParsingContext {
             parent: Rc::downgrade(&parent),
             compress_type: -1,
             separator: false,
-            compress_level: -1
+            compress_level: -1,
         }
     }
     pub fn apply(&self, host: &mut VtunHost) {
@@ -610,7 +687,12 @@ impl ParsingContext for CompressConfigParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwNo => {
                 if self.compress_type != -1 {
@@ -618,7 +700,7 @@ impl ParsingContext for CompressConfigParsingContext {
                 }
                 self.compress_type = 0;
                 None
-            },
+            }
             Token::Ident(ident) => {
                 if self.compress_type != -1 {
                     return self.unexpected_token(vtunctx);
@@ -626,7 +708,7 @@ impl ParsingContext for CompressConfigParsingContext {
                 self.compress_type = match ident.as_str() {
                     "zlib" => linkfd::VTUN_ZLIB,
                     "lzo" => linkfd::VTUN_LZO,
-                    _ => return self.unexpected_token(vtunctx)
+                    _ => return self.unexpected_token(vtunctx),
                 };
                 None
             }
@@ -653,23 +735,21 @@ impl ParsingContext for CompressConfigParsingContext {
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(vtunctx)
-            }
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
 
 struct EncryptConfigParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
-    encrypt_type: i32
+    encrypt_type: i32,
 }
 
 impl EncryptConfigParsingContext {
     pub fn new(parent: Rc<Mutex<dyn ParsingContext>>) -> Self {
         Self {
             parent: Rc::downgrade(&parent),
-            encrypt_type: -1
+            encrypt_type: -1,
         }
     }
     pub fn apply(&self, host: &mut VtunHost) {
@@ -697,7 +777,12 @@ impl ParsingContext for EncryptConfigParsingContext {
         }
     }
 
-    fn token(&mut self, ctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        ctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwNo => {
                 if self.encrypt_type != -1 {
@@ -705,21 +790,21 @@ impl ParsingContext for EncryptConfigParsingContext {
                 }
                 self.encrypt_type = 0;
                 None
-            },
+            }
             Token::KwYes => {
                 if self.encrypt_type != -1 {
                     return self.unexpected_token(ctx);
                 }
                 self.encrypt_type = lfd_mod::VTUN_ENC_BF128ECB;
                 None
-            },
+            }
             Token::Ident(ident) => {
                 if self.encrypt_type != -1 {
                     return self.unexpected_token(ctx);
                 }
                 self.encrypt_type = match cipher_from_string(ident.as_str()) {
                     Ok(cipher) => cipher,
-                    Err(_) => return self.unexpected_token(ctx)
+                    Err(_) => return self.unexpected_token(ctx),
                 };
                 None
             }
@@ -729,27 +814,26 @@ impl ParsingContext for EncryptConfigParsingContext {
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(ctx)
-            }
+            _ => self.unexpected_token(ctx),
         }
     }
 }
 
 struct TypeConfigParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
-    pub type_value: i32
+    pub type_value: i32,
 }
 
 impl TypeConfigParsingContext {
     pub fn new(parent: Rc<Mutex<dyn ParsingContext>>) -> Self {
         Self {
             parent: Rc::downgrade(&parent),
-            type_value: -1
+            type_value: -1,
         }
     }
     pub fn apply(&self, host: &mut VtunHost) {
-        host.flags = host.flags & !(linkfd::VTUN_TUN | linkfd::VTUN_ETHER | linkfd::VTUN_TTY | linkfd::VTUN_PIPE);
+        host.flags = host.flags
+            & !(linkfd::VTUN_TUN | linkfd::VTUN_ETHER | linkfd::VTUN_TTY | linkfd::VTUN_PIPE);
         host.flags = host.flags | self.type_value;
     }
     fn unexpected_token(&mut self, ctx: &VtunContext) -> Option<Rc<Mutex<dyn ParsingContext>>> {
@@ -768,7 +852,12 @@ impl ParsingContext for TypeConfigParsingContext {
         }
     }
 
-    fn token(&mut self, ctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        ctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwTun => {
                 if self.type_value != -1 {
@@ -776,51 +865,49 @@ impl ParsingContext for TypeConfigParsingContext {
                 }
                 self.type_value = linkfd::VTUN_TUN;
                 None
-            },
+            }
             Token::KwEther => {
                 if self.type_value != -1 {
                     return self.unexpected_token(ctx);
                 }
                 self.type_value = linkfd::VTUN_ETHER;
                 None
-            },
+            }
             Token::KwTty => {
                 if self.type_value != -1 {
                     return self.unexpected_token(ctx);
                 }
                 self.type_value = linkfd::VTUN_TTY;
                 None
-            },
+            }
             Token::KwPipe => {
                 if self.type_value != -1 {
                     return self.unexpected_token(ctx);
                 }
                 self.type_value = linkfd::VTUN_PIPE;
                 None
-            },
+            }
             Token::Semicolon => {
                 if self.type_value == -1 {
                     return self.unexpected_token(ctx);
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(ctx)
-            }
+            _ => self.unexpected_token(ctx),
         }
     }
 }
 
 struct ProtoConfigParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
-    pub proto_value: i32
+    pub proto_value: i32,
 }
 
 impl ProtoConfigParsingContext {
     pub fn new(parent: Rc<Mutex<dyn ParsingContext>>) -> Self {
         Self {
             parent: Rc::downgrade(&parent),
-            proto_value: -1
+            proto_value: -1,
         }
     }
     pub fn apply(&self, host: &mut VtunHost) {
@@ -843,7 +930,12 @@ impl ParsingContext for ProtoConfigParsingContext {
         }
     }
 
-    fn token(&mut self, ctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        ctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwTcp => {
                 if self.proto_value != -1 {
@@ -851,23 +943,21 @@ impl ParsingContext for ProtoConfigParsingContext {
                 }
                 self.proto_value = linkfd::VTUN_TCP;
                 None
-            },
+            }
             Token::KwUdp => {
                 if self.proto_value != -1 {
                     return self.unexpected_token(ctx);
                 }
                 self.proto_value = linkfd::VTUN_UDP;
                 None
-            },
+            }
             Token::Semicolon => {
                 if self.proto_value == -1 {
                     return self.unexpected_token(ctx);
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(ctx)
-            }
+            _ => self.unexpected_token(ctx),
         }
     }
 }
@@ -878,7 +968,7 @@ struct KeepaliveConfigParsingContext {
     pub keepalive_count: i32,
     interval_set: bool,
     count_set: bool,
-    sep_once: bool
+    sep_once: bool,
 }
 
 impl KeepaliveConfigParsingContext {
@@ -889,14 +979,18 @@ impl KeepaliveConfigParsingContext {
             keepalive_count: -1,
             interval_set: false,
             count_set: false,
-            sep_once: false
+            sep_once: false,
         }
     }
     pub fn apply(&self, host: &mut VtunHost) {
         if self.interval_set {
             host.flags = host.flags | VTUN_KEEP_ALIVE;
             host.ka_interval = self.keepalive_interval;
-            host.ka_maxfail = if self.count_set { self.keepalive_count } else { 4 };
+            host.ka_maxfail = if self.count_set {
+                self.keepalive_count
+            } else {
+                4
+            };
         } else {
             host.flags = host.flags & (!VTUN_KEEP_ALIVE);
         }
@@ -917,7 +1011,12 @@ impl ParsingContext for KeepaliveConfigParsingContext {
         }
     }
 
-    fn token(&mut self, ctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        ctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwNo => {
                 if self.interval_set || self.count_set {
@@ -928,7 +1027,7 @@ impl ParsingContext for KeepaliveConfigParsingContext {
                 self.count_set = true;
                 self.keepalive_count = -1;
                 None
-            },
+            }
             Token::KwYes => {
                 if self.interval_set || self.count_set {
                     return self.unexpected_token(ctx);
@@ -951,23 +1050,21 @@ impl ParsingContext for KeepaliveConfigParsingContext {
                     self.interval_set = true;
                 }
                 None
-            },
+            }
             Token::Colon => {
                 if self.sep_once {
                     return self.unexpected_token(ctx);
                 }
                 self.sep_once = true;
                 None
-            },
+            }
             Token::Semicolon => {
                 if !self.interval_set || !self.count_set {
                     return self.unexpected_token(ctx);
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(ctx)
-            }
+            _ => self.unexpected_token(ctx),
         }
     }
 }
@@ -976,7 +1073,7 @@ struct NatHackConfigParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     pub nat_hack_disabled: bool,
     pub nat_hack_server: bool,
-    pub nat_hack_client: bool
+    pub nat_hack_client: bool,
 }
 
 impl NatHackConfigParsingContext {
@@ -985,7 +1082,7 @@ impl NatHackConfigParsingContext {
             parent: Rc::downgrade(&parent),
             nat_hack_disabled: false,
             nat_hack_server: false,
-            nat_hack_client: false
+            nat_hack_client: false,
         }
     }
     fn apply(&self, host: &mut VtunHost) {
@@ -1021,8 +1118,8 @@ impl NatHackConfigParsingContext {
                 }
                 self.nat_hack_disabled = true;
                 None
-            },
-            _ => self.unexpected_token(ctx)
+            }
+            _ => self.unexpected_token(ctx),
         }
     }
     fn unexpected_token(&mut self, ctx: &VtunContext) -> Option<Rc<Mutex<dyn ParsingContext>>> {
@@ -1041,7 +1138,12 @@ impl ParsingContext for NatHackConfigParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwNo => {
                 if self.nat_hack_disabled || self.nat_hack_server || self.nat_hack_client {
@@ -1049,7 +1151,7 @@ impl ParsingContext for NatHackConfigParsingContext {
                 }
                 self.nat_hack_disabled = true;
                 None
-            },
+            }
             Token::KwServer => self.server(vtunctx),
             Token::Ident(ident) => self.str(vtunctx, ident.as_str()),
             Token::Quoted(ident) => self.str(vtunctx, ident.as_str()),
@@ -1059,29 +1161,27 @@ impl ParsingContext for NatHackConfigParsingContext {
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(vtunctx)
-            }
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
 
 struct KwOptionsParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
-    options_ctx: Option<Rc<Mutex<OptionsConfigParsingContext>>>
+    options_ctx: Option<Rc<Mutex<OptionsConfigParsingContext>>>,
 }
 
 impl KwOptionsParsingContext {
     pub fn new(parent: Rc<Mutex<dyn ParsingContext>>) -> Self {
         Self {
             parent: Rc::downgrade(&parent),
-            options_ctx: None
+            options_ctx: None,
         }
     }
     fn apply(&self, ctx: &mut VtunContext) {
         match self.options_ctx {
-            None => {},
-            Some(ref options_ctx) => options_ctx.lock().unwrap().apply(ctx)
+            None => {}
+            Some(ref options_ctx) => options_ctx.lock().unwrap().apply(ctx),
         }
     }
 }
@@ -1094,17 +1194,22 @@ impl ParsingContext for KwOptionsParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::LBrace => {
                 let parent = match self.parent.upgrade() {
                     Some(parent) => parent,
-                    None => Rc::clone(ctx)
+                    None => Rc::clone(ctx),
                 };
                 let options_ctx = Rc::new(Mutex::new(OptionsConfigParsingContext::new(parent)));
                 self.options_ctx = Some(options_ctx.clone());
                 Some(options_ctx)
-            },
+            }
             _ => {
                 let msg = format!("Expected {{ afer default");
                 vtunctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
@@ -1155,57 +1260,61 @@ impl OptionsConfigParsingContext {
     }
     fn apply(&self, ctx: &mut VtunContext) {
         match self.port_ctx {
-            None => {},
-            Some(ref port_ctx) => ctx.vtun.bind_addr.port = port_ctx.lock().unwrap().value as libc::c_int
+            None => {}
+            Some(ref port_ctx) => {
+                ctx.vtun.bind_addr.port = port_ctx.lock().unwrap().value as libc::c_int
+            }
         }
         match self.timeout_ctx {
-            None => {},
-            Some(ref timeout_ctx) => ctx.vtun.timeout = timeout_ctx.lock().unwrap().value as libc::c_int
+            None => {}
+            Some(ref timeout_ctx) => {
+                ctx.vtun.timeout = timeout_ctx.lock().unwrap().value as libc::c_int
+            }
         }
         match self.ppp_ctx {
-            None => {},
+            None => {}
             Some(ref ppp_ctx) => {
                 let ppp_ctx = ppp_ctx.lock().unwrap();
                 ctx.vtun.ppp = Some(ppp_ctx.value.clone());
             }
         }
         match self.ifconfig_ctx {
-            None => {},
+            None => {}
             Some(ref ifconfig_ctx) => {
                 let ifconfig_ctx = ifconfig_ctx.lock().unwrap();
                 ctx.vtun.ifcfg = Some(ifconfig_ctx.value.clone());
             }
         }
         match self.route_ctx {
-            None => {},
+            None => {}
             Some(ref route_ctx) => {
                 let route_ctx = route_ctx.lock().unwrap();
                 ctx.vtun.route = Some(route_ctx.value.clone());
             }
         }
         match self.firewall_ctx {
-            None => {},
+            None => {}
             Some(ref firewall_ctx) => {
                 let firewall_ctx = firewall_ctx.lock().unwrap();
                 ctx.vtun.fwall = Some(firewall_ctx.value.clone());
             }
         }
         match self.ip_ctx {
-            None => {},
+            None => {}
             Some(ref ip_ctx) => {
                 let ip_ctx = ip_ctx.lock().unwrap();
                 ctx.vtun.iproute = Some(ip_ctx.value.clone());
             }
         }
         match self.shell_ctx {
-            None => {},
+            None => {}
             Some(ref shell_ctx) => {
                 let shell_ctx = shell_ctx.lock().unwrap();
                 ctx.vtun.shell = Some(shell_ctx.value.clone());
             }
         }
         match self.bindaddr_ctx {
-            None => {},
+            None => {}
             Some(ref bindaddr_ctx) => {
                 let bindaddr_ctx = bindaddr_ctx.lock().unwrap();
                 let mut bind_addr = ctx.vtun.bind_addr.clone();
@@ -1214,11 +1323,17 @@ impl OptionsConfigParsingContext {
             }
         }
         match self.persist_ctx {
-            None => {},
-            Some(ref persist_ctx) => ctx.vtun.persist = if persist_ctx.lock().unwrap().value { 1 } else { 0 }
+            None => {}
+            Some(ref persist_ctx) => {
+                ctx.vtun.persist = if persist_ctx.lock().unwrap().value {
+                    1
+                } else {
+                    0
+                }
+            }
         }
         match self.syslog_ctx {
-            None => {},
+            None => {}
             Some(ref syslog_ctx) => {
                 ctx.vtun.syslog = syslog_ctx.lock().unwrap().value;
             }
@@ -1230,13 +1345,13 @@ impl OptionsConfigParsingContext {
             ctx.vtun.setgid |= hardening_ctx.setgid;
         }
         match self.setuid_ctx {
-            None => {},
+            None => {}
             Some(ref setuid_ctx) => {
                 setuid_ctx.lock().unwrap().apply(ctx);
             }
         }
         match self.setgid_ctx {
-            None => {},
+            None => {}
             Some(ref setgid_ctx) => {
                 setgid_ctx.lock().unwrap().apply(ctx);
             }
@@ -1252,82 +1367,124 @@ impl ParsingContext for OptionsConfigParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwPort => {
-                let port_ctx = Rc::new(Mutex::new(IntegerOptionParsingContext::new(Rc::clone(&ctx), "port")));
+                let port_ctx = Rc::new(Mutex::new(IntegerOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "port",
+                )));
                 self.port_ctx = Some(port_ctx.clone());
                 Some(port_ctx)
-            },
+            }
             Token::KwTimeout => {
-                let timeout_ctx = Rc::new(Mutex::new(IntegerOptionParsingContext::new(Rc::clone(&ctx), "timeout")));
+                let timeout_ctx = Rc::new(Mutex::new(IntegerOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "timeout",
+                )));
                 self.timeout_ctx = Some(timeout_ctx.clone());
                 Some(timeout_ctx)
-            },
+            }
             Token::KwPpp => {
-                let ppp_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(Rc::clone(&ctx), "ppp")));
+                let ppp_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "ppp",
+                )));
                 self.ppp_ctx = Some(ppp_ctx.clone());
                 Some(ppp_ctx)
-            },
+            }
             Token::KwIfconfig => {
-                let ifconfig_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(Rc::clone(&ctx), "ifconfig")));
+                let ifconfig_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "ifconfig",
+                )));
                 self.ifconfig_ctx = Some(ifconfig_ctx.clone());
                 Some(ifconfig_ctx)
-            },
+            }
             Token::KwRoute => {
-                let route_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(Rc::clone(&ctx), "route")));
+                let route_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "route",
+                )));
                 self.route_ctx = Some(route_ctx.clone());
                 Some(route_ctx)
-            },
+            }
             Token::KwFirewall => {
-                let firewall_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(Rc::clone(&ctx), "firewall")));
+                let firewall_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "firewall",
+                )));
                 self.firewall_ctx = Some(firewall_ctx.clone());
                 Some(firewall_ctx)
-            },
+            }
             Token::KwIp => {
-                let ip_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(Rc::clone(&ctx), "ip")));
+                let ip_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "ip",
+                )));
                 self.ip_ctx = Some(ip_ctx.clone());
                 Some(ip_ctx)
-            },
+            }
             Token::KwShell => {
-                let shell_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(Rc::clone(&ctx), "shell")));
+                let shell_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "shell",
+                )));
                 self.shell_ctx = Some(shell_ctx.clone());
                 Some(shell_ctx)
-            },
+            }
             Token::KwBindaddr => {
-                let bindaddr_ctx = Rc::new(Mutex::new(KwBindaddrConfigParsingContext::new(Rc::clone(&ctx), "bindaddr")));
+                let bindaddr_ctx = Rc::new(Mutex::new(KwBindaddrConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "bindaddr",
+                )));
                 self.bindaddr_ctx = Some(bindaddr_ctx.clone());
                 Some(bindaddr_ctx)
-            },
+            }
             Token::KwPersist => {
-                let persist_ctx = Rc::new(Mutex::new(BoolOptionParsingContext::new(Rc::clone(&ctx), "persist")));
+                let persist_ctx = Rc::new(Mutex::new(BoolOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "persist",
+                )));
                 self.persist_ctx = Some(persist_ctx.clone());
                 Some(persist_ctx)
-            },
+            }
             Token::KwSyslog => {
-                let syslog_ctx = Rc::new(Mutex::new(SyslogOptionParsingContext::new(Rc::clone(&ctx))));
+                let syslog_ctx =
+                    Rc::new(Mutex::new(SyslogOptionParsingContext::new(Rc::clone(&ctx))));
                 self.syslog_ctx = Some(syslog_ctx.clone());
                 Some(syslog_ctx)
-            },
+            }
             Token::KwHardening => {
-                let hardening_ctx = Rc::new(Mutex::new(HardeningOptionParsingContext::new(Rc::clone(&ctx))));
+                let hardening_ctx = Rc::new(Mutex::new(HardeningOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                )));
                 self.hardening_ctx.push(hardening_ctx.clone());
                 Some(hardening_ctx)
-            },
+            }
             Token::KwSetuid => {
-                let setuid_ctx = Rc::new(Mutex::new(KwSetuidSetgidConfigParsingContext::new(Rc::clone(&ctx), "setuid")));
+                let setuid_ctx = Rc::new(Mutex::new(KwSetuidSetgidConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "setuid",
+                )));
                 self.setuid_ctx = Some(setuid_ctx.clone());
                 Some(setuid_ctx)
-            },
+            }
             Token::KwSetgid => {
-                let setuid_ctx = Rc::new(Mutex::new(KwSetuidSetgidConfigParsingContext::new(Rc::clone(&ctx), "setgid")));
+                let setuid_ctx = Rc::new(Mutex::new(KwSetuidSetgidConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "setgid",
+                )));
                 self.setgid_ctx = Some(setuid_ctx.clone());
                 Some(setuid_ctx)
-            },
+            }
             Token::Semicolon => None,
-            Token::RBrace => {
-                self.parent.upgrade()
-            },
+            Token::RBrace => self.parent.upgrade(),
             _ => {
                 vtunctx.syslog(lfd_mod::LOG_ERR, "Unexpected token in options section");
                 self.set_failed(vtunctx);
@@ -1340,7 +1497,7 @@ impl ParsingContext for OptionsConfigParsingContext {
 struct KwBindaddrConfigParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     token_name: &'static str,
-    bindaddr_ctx: Option<Rc<Mutex<BindaddrConfigParsingContext>>>
+    bindaddr_ctx: Option<Rc<Mutex<BindaddrConfigParsingContext>>>,
 }
 
 impl KwBindaddrConfigParsingContext {
@@ -1348,12 +1505,13 @@ impl KwBindaddrConfigParsingContext {
         Self {
             parent: Rc::downgrade(&parent),
             token_name,
-            bindaddr_ctx: None
+            bindaddr_ctx: None,
         }
-    }pub fn apply(&self, ctx: &VtunContext, bindaddr: &mut VtunAddr) {
+    }
+    pub fn apply(&self, ctx: &VtunContext, bindaddr: &mut VtunAddr) {
         match self.bindaddr_ctx {
-            None => {},
-            Some(ref bindaddr_ctx) => bindaddr_ctx.lock().unwrap().apply(ctx, bindaddr)
+            None => {}
+            Some(ref bindaddr_ctx) => bindaddr_ctx.lock().unwrap().apply(ctx, bindaddr),
         }
     }
 }
@@ -1367,17 +1525,25 @@ impl ParsingContext for KwBindaddrConfigParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::LBrace => {
                 let parent = match self.parent.upgrade() {
                     Some(parent) => parent,
-                    None => Rc::clone(ctx)
+                    None => Rc::clone(ctx),
                 };
-                let bindaddr_ctx = Rc::new(Mutex::new(BindaddrConfigParsingContext::new(parent, self.token_name)));
+                let bindaddr_ctx = Rc::new(Mutex::new(BindaddrConfigParsingContext::new(
+                    parent,
+                    self.token_name,
+                )));
                 self.bindaddr_ctx = Some(bindaddr_ctx.clone());
                 Some(bindaddr_ctx)
-            },
+            }
             _ => {
                 let msg = format!("Expected {{ afer bindaddr");
                 vtunctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
@@ -1392,7 +1558,7 @@ struct BindaddrConfigParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     token_name: &'static str,
     addr_ctx: Option<Rc<Mutex<AddrConfigParsingContext>>>,
-    iface_ctx: Option<Rc<Mutex<StringOptionParsingContext>>>
+    iface_ctx: Option<Rc<Mutex<StringOptionParsingContext>>>,
 }
 
 impl BindaddrConfigParsingContext {
@@ -1401,12 +1567,12 @@ impl BindaddrConfigParsingContext {
             parent: Rc::downgrade(&parent),
             token_name,
             addr_ctx: None,
-            iface_ctx: None
+            iface_ctx: None,
         }
     }
     pub fn apply(&self, ctx: &VtunContext, bindaddr: &mut VtunAddr) {
         match self.iface_ctx {
-            None => {},
+            None => {}
             Some(ref iface_ctx) => {
                 if self.addr_ctx.is_some() {
                     let msg = format!("In '{}' iface overrides addr", self.token_name);
@@ -1418,7 +1584,7 @@ impl BindaddrConfigParsingContext {
             }
         }
         match self.addr_ctx {
-            None => {},
+            None => {}
             Some(ref addr_ctx) => {
                 let addr_ctx = addr_ctx.lock().unwrap();
                 addr_ctx.apply(bindaddr)
@@ -1442,20 +1608,28 @@ impl ParsingContext for BindaddrConfigParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwAddr => {
                 let addr_ctx = Rc::new(Mutex::new(AddrConfigParsingContext::new(Rc::clone(&ctx))));
                 self.addr_ctx = Some(addr_ctx.clone());
                 Some(addr_ctx)
-            },
+            }
             Token::KwIface => {
-                let iface_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(Rc::clone(&ctx), "iface")));
+                let iface_ctx = Rc::new(Mutex::new(StringOptionParsingContext::new(
+                    Rc::clone(&ctx),
+                    "iface",
+                )));
                 self.iface_ctx = Some(iface_ctx.clone());
                 Some(iface_ctx)
-            },
+            }
             Token::RBrace => self.parent.upgrade(),
-            _ => self.unexpected_token(vtunctx)
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
@@ -1463,7 +1637,7 @@ impl ParsingContext for BindaddrConfigParsingContext {
 struct AddrConfigParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     pub ipv4: Option<u32>,
-    pub hostname: Option<String>
+    pub hostname: Option<String>,
 }
 
 impl AddrConfigParsingContext {
@@ -1471,7 +1645,7 @@ impl AddrConfigParsingContext {
         Self {
             parent: Rc::downgrade(&parent),
             ipv4: None,
-            hostname: None
+            hostname: None,
         }
     }
     pub fn apply(&self, bindaddr: &mut VtunAddr) {
@@ -1487,11 +1661,15 @@ impl AddrConfigParsingContext {
             Some(ipv4) => {
                 let ipv4 = format!("{}", std::net::Ipv4Addr::from(ipv4).to_string());
                 bindaddr.ip = Some(ipv4);
-            },
+            }
             None => {}
         }
     }
-    fn hostname(&mut self, ctx: &VtunContext, hostname: String) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn hostname(
+        &mut self,
+        ctx: &VtunContext,
+        hostname: String,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         if self.hostname.is_some() || self.ipv4.is_some() {
             return self.unexpected_token(ctx);
         }
@@ -1513,7 +1691,12 @@ impl ParsingContext for AddrConfigParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, ctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        ctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::IPv4(ipv4) => {
                 if self.hostname.is_some() || self.ipv4.is_some() {
@@ -1521,7 +1704,7 @@ impl ParsingContext for AddrConfigParsingContext {
                 }
                 self.ipv4 = Some(ipv4);
                 None
-            },
+            }
             Token::Ident(hostname) => self.hostname(ctx, hostname),
             Token::Quoted(hostname) => self.hostname(ctx, hostname),
             Token::Semicolon => {
@@ -1529,8 +1712,8 @@ impl ParsingContext for AddrConfigParsingContext {
                     return self.unexpected_token(ctx);
                 }
                 self.parent.upgrade()
-            },
-            _ => self.unexpected_token(ctx)
+            }
+            _ => self.unexpected_token(ctx),
         }
     }
 }
@@ -1538,7 +1721,7 @@ impl ParsingContext for AddrConfigParsingContext {
 struct SyslogOptionParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     pub value: libc::c_int,
-    is_set: bool
+    is_set: bool,
 }
 
 impl SyslogOptionParsingContext {
@@ -1546,16 +1729,20 @@ impl SyslogOptionParsingContext {
         Self {
             parent: Rc::downgrade(&parent),
             value: 0,
-            is_set: false
+            is_set: false,
         }
     }
-    fn handle_token(&mut self, ctx: &VtunContext, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn handle_token(
+        &mut self,
+        ctx: &VtunContext,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         if self.is_set {
             return self.unexpected_token(ctx);
         }
         self.value = match token {
             Token::KwSyslog => libc::LOG_SYSLOG,
-            _ => return self.unexpected_token(ctx)
+            _ => return self.unexpected_token(ctx),
         };
         self.is_set = true;
         None
@@ -1583,7 +1770,7 @@ impl SyslogOptionParsingContext {
             "local5" => libc::LOG_LOCAL5,
             "local6" => libc::LOG_LOCAL6,
             "local7" => libc::LOG_LOCAL7,
-            _ => return self.unexpected_token(ctx)
+            _ => return self.unexpected_token(ctx),
         };
         self.is_set = true;
         None
@@ -1603,7 +1790,12 @@ impl ParsingContext for SyslogOptionParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::Ident(ident) => self.str(vtunctx, ident.as_str()),
             Token::Quoted(quoted) => self.str(vtunctx, quoted.as_str()),
@@ -1612,8 +1804,8 @@ impl ParsingContext for SyslogOptionParsingContext {
                     return self.unexpected_token(vtunctx);
                 }
                 self.parent.upgrade()
-            },
-            _ => self.handle_token(vtunctx, token)
+            }
+            _ => self.handle_token(vtunctx, token),
         }
     }
 }
@@ -1622,7 +1814,7 @@ struct HardeningOptionParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     dropcaps: bool,
     setuid: bool,
-    setgid: bool
+    setgid: bool,
 }
 
 impl HardeningOptionParsingContext {
@@ -1631,30 +1823,34 @@ impl HardeningOptionParsingContext {
             parent: Rc::downgrade(&parent),
             dropcaps: false,
             setuid: false,
-            setgid: false
+            setgid: false,
         }
     }
-    fn handle_string(&mut self, ctx: &VtunContext, str: &str) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn handle_string(
+        &mut self,
+        ctx: &VtunContext,
+        str: &str,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match str {
             "dropcaps" => {
                 if self.dropcaps {
                     return self.unexpected_token(ctx);
                 }
                 self.dropcaps = true;
-            },
+            }
             "setuid" => {
                 if self.setuid {
                     return self.unexpected_token(ctx);
                 }
                 self.setuid = true;
-            },
+            }
             "setgid" => {
                 if self.setgid {
                     return self.unexpected_token(ctx);
                 }
                 self.setgid = true;
-            },
-            _ => return self.unexpected_token(ctx)
+            }
+            _ => return self.unexpected_token(ctx),
         }
         None
     }
@@ -1673,19 +1869,24 @@ impl ParsingContext for HardeningOptionParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::Semicolon => {
                 if !self.dropcaps && !self.setuid && !self.setgid {
                     return self.unexpected_token(vtunctx);
                 }
                 self.parent.upgrade()
-            },
+            }
             Token::Ident(ident) => self.handle_string(vtunctx, ident.as_str()),
             Token::KwSetuid => self.handle_string(vtunctx, "setuid"),
             Token::KwSetgid => self.handle_string(vtunctx, "setgid"),
             Token::Quoted(str) => self.handle_string(vtunctx, str.as_str()),
-            _ => self.unexpected_token(vtunctx)
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
@@ -1693,7 +1894,7 @@ impl ParsingContext for HardeningOptionParsingContext {
 struct KwSetuidSetgidConfigParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     ident: &'static str,
-    uidgid: lfd_mod::SetUidIdentifier
+    uidgid: lfd_mod::SetUidIdentifier,
 }
 
 impl KwSetuidSetgidConfigParsingContext {
@@ -1701,7 +1902,7 @@ impl KwSetuidSetgidConfigParsingContext {
         Self {
             parent: Rc::downgrade(&parent),
             ident,
-            uidgid: lfd_mod::SetUidIdentifier::Default
+            uidgid: lfd_mod::SetUidIdentifier::Default,
         }
     }
     fn unexpected_token(&mut self, ctx: &VtunContext) -> Option<Rc<Mutex<dyn ParsingContext>>> {
@@ -1710,14 +1911,22 @@ impl KwSetuidSetgidConfigParsingContext {
         self.set_failed(ctx);
         None
     }
-    fn string_token(&mut self, ctx: &VtunContext, str: &str) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn string_token(
+        &mut self,
+        ctx: &VtunContext,
+        str: &str,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         if !matches!(self.uidgid, lfd_mod::SetUidIdentifier::Default) {
             return self.unexpected_token(ctx);
         }
         self.uidgid = lfd_mod::SetUidIdentifier::Name(str.to_string());
         None
     }
-    fn number_token(&mut self, ctx: &VtunContext, num: u64) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn number_token(
+        &mut self,
+        ctx: &VtunContext,
+        num: u64,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         if !matches!(self.uidgid, lfd_mod::SetUidIdentifier::Default) {
             return self.unexpected_token(ctx);
         }
@@ -1731,7 +1940,7 @@ impl KwSetuidSetgidConfigParsingContext {
                     vtun_ctx.vtun.setuid = true;
                 }
                 vtun_ctx.vtun.set_uid_user = self.uidgid.clone();
-            },
+            }
             "setgid" => {
                 if !matches!(self.uidgid, lfd_mod::SetUidIdentifier::Default) {
                     vtun_ctx.vtun.setgid = true;
@@ -1753,7 +1962,12 @@ impl ParsingContext for KwSetuidSetgidConfigParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::Ident(ident) => self.string_token(vtunctx, ident.as_str()),
             Token::Quoted(str) => self.string_token(vtunctx, str.as_str()),
@@ -1763,8 +1977,8 @@ impl ParsingContext for KwSetuidSetgidConfigParsingContext {
                     return self.unexpected_token(vtunctx);
                 }
                 self.parent.upgrade()
-            },
-            _ => self.unexpected_token(vtunctx)
+            }
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
@@ -1772,7 +1986,7 @@ impl ParsingContext for KwSetuidSetgidConfigParsingContext {
 struct KwUpDownParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     ident: &'static str,
-    updown_ctx: Option<Rc<Mutex<UpDownParsingContext>>>
+    updown_ctx: Option<Rc<Mutex<UpDownParsingContext>>>,
 }
 
 impl KwUpDownParsingContext {
@@ -1780,13 +1994,13 @@ impl KwUpDownParsingContext {
         Self {
             parent: Rc::downgrade(&parent),
             ident,
-            updown_ctx: None
+            updown_ctx: None,
         }
     }
     pub fn apply(&self, vtun_ctx: &VtunContext, list: &mut Vec<VtunCmd>) {
         match self.updown_ctx {
-            None => {},
-            Some(ref ctx) => ctx.lock().unwrap().apply(vtun_ctx, list)
+            None => {}
+            Some(ref ctx) => ctx.lock().unwrap().apply(vtun_ctx, list),
         }
     }
 }
@@ -1800,17 +2014,22 @@ impl ParsingContext for KwUpDownParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::LBrace => {
                 let parent = match self.parent.upgrade() {
                     Some(parent) => parent,
-                    None => Rc::clone(ctx)
+                    None => Rc::clone(ctx),
                 };
                 let updown_ctx = Rc::new(Mutex::new(UpDownParsingContext::new(parent, self.ident)));
                 self.updown_ctx = Some(updown_ctx.clone());
                 Some(updown_ctx)
-            },
+            }
             _ => {
                 let msg = format!("Expected {{ afer {}", self.ident);
                 vtunctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
@@ -1824,7 +2043,7 @@ impl ParsingContext for KwUpDownParsingContext {
 struct UpDownParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     ident: &'static str,
-    pub cmds: Vec<Rc<Mutex<CommandConfigParsingContext>>>
+    pub cmds: Vec<Rc<Mutex<CommandConfigParsingContext>>>,
 }
 
 impl UpDownParsingContext {
@@ -1832,7 +2051,7 @@ impl UpDownParsingContext {
         Self {
             parent: Rc::downgrade(&parent),
             ident,
-            cmds: Vec::new()
+            cmds: Vec::new(),
         }
     }
     pub fn apply(&self, ctx: &VtunContext, list: &mut Vec<VtunCmd>) {
@@ -1849,10 +2068,10 @@ impl UpDownParsingContext {
                     Token::KwPpp => &ctx.vtun.ppp,
                     Token::KwRoute => &ctx.vtun.route,
                     Token::KwProgram => &cmd.path,
-                    _ => continue
+                    _ => continue,
                 } {
                     Some(perhaps_cmd) => Some(perhaps_cmd.clone()),
-                    None => None
+                    None => None,
                 };
                 let mut use_shell = false;
                 final_cmd = match perhaps_cmd {
@@ -1860,18 +2079,14 @@ impl UpDownParsingContext {
                     None => {
                         use_shell = true;
                         match ctx.vtun.shell {
-                            Some(ref shell) => {
-                                Some(shell.clone())
-                            },
-                            None => {
-                                None
-                            }
+                            Some(ref shell) => Some(shell.clone()),
+                            None => None,
                         }
                     }
                 };
                 final_args = match cmd.args {
                     Some(ref args) => args.clone(),
-                    None => "".to_string()
+                    None => "".to_string(),
                 };
                 if cmd.wait {
                     flags = flags | linkfd::VTUN_CMD_WAIT;
@@ -1902,42 +2117,69 @@ impl ParsingContext for UpDownParsingContext {
             None => {}
         }
     }
-    fn token(&mut self, vtunctx: &VtunContext, ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwProgram => {
-                let program_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(Rc::clone(&ctx), "program", token)));
+                let program_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "program",
+                    token,
+                )));
                 self.cmds.push(program_ctx.clone());
                 Some(program_ctx)
-            },
+            }
             Token::KwIfconfig => {
-                let ifconfig_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(Rc::clone(&ctx), "ifconfig", token)));
+                let ifconfig_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "ifconfig",
+                    token,
+                )));
                 self.cmds.push(ifconfig_ctx.clone());
                 Some(ifconfig_ctx)
-            },
+            }
             Token::KwRoute => {
-                let route_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(Rc::clone(&ctx), "route", token)));
+                let route_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "route",
+                    token,
+                )));
                 self.cmds.push(route_ctx.clone());
                 Some(route_ctx)
-            },
+            }
             Token::KwFirewall => {
-                let firewall_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(Rc::clone(&ctx), "firewall", token)));
+                let firewall_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "firewall",
+                    token,
+                )));
                 self.cmds.push(firewall_ctx.clone());
                 Some(firewall_ctx)
-            },
+            }
             Token::KwIp => {
-                let ip_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(Rc::clone(&ctx), "ip", token)));
+                let ip_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "ip",
+                    token,
+                )));
                 self.cmds.push(ip_ctx.clone());
                 Some(ip_ctx)
-            },
+            }
             Token::KwPpp => {
-                let ppp_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(Rc::clone(&ctx), "ppp", token)));
+                let ppp_ctx = Rc::new(Mutex::new(CommandConfigParsingContext::new(
+                    Rc::clone(&ctx),
+                    "ppp",
+                    token,
+                )));
                 self.cmds.push(ppp_ctx.clone());
                 Some(ppp_ctx)
-            },
+            }
             Token::Semicolon => None,
-            Token::RBrace => {
-                self.parent.upgrade()
-            },
+            Token::RBrace => self.parent.upgrade(),
             _ => {
                 let msg = format!("Unexpected token in {} section", self.ident);
                 vtunctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
@@ -1955,11 +2197,15 @@ struct CommandConfigParsingContext {
     pub path: Option<String>,
     pub args: Option<String>,
     pub wait: bool,
-    pub delay: bool
+    pub delay: bool,
 }
 
 impl CommandConfigParsingContext {
-    pub fn new(parent: Rc<Mutex<dyn ParsingContext>>, token_name: &'static str, token: Token) -> Self {
+    pub fn new(
+        parent: Rc<Mutex<dyn ParsingContext>>,
+        token_name: &'static str,
+        token: Token,
+    ) -> Self {
         Self {
             parent: Rc::downgrade(&parent),
             token,
@@ -1967,10 +2213,14 @@ impl CommandConfigParsingContext {
             path: None,
             args: None,
             wait: false,
-            delay: false
+            delay: false,
         }
     }
-    fn handle_string(&mut self, ctx: &VtunContext, str: &str) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn handle_string(
+        &mut self,
+        ctx: &VtunContext,
+        str: &str,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match &self.args {
             Some(_) => match str {
                 "wait" => {
@@ -1979,14 +2229,14 @@ impl CommandConfigParsingContext {
                     }
                     self.wait = true;
                     None
-                },
+                }
                 "delay" => {
                     if self.delay {
                         return self.unexpected_token(ctx);
                     }
                     self.delay = true;
                     None
-                },
+                }
                 _ => {
                     if matches!(self.token, Token::KwProgram) && self.path.is_none() {
                         self.path = self.args.clone();
@@ -2020,58 +2270,63 @@ impl ParsingContext for CommandConfigParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::Ident(ident) => self.handle_string(vtunctx, ident.as_str()),
             Token::Quoted(quoted) => self.handle_string(vtunctx, quoted.as_str()),
-            Token::Semicolon => {
-                match &self.args {
-                    None => self.unexpected_token(vtunctx),
-                    Some(_) => self.parent.upgrade()
-                }
-            }
-            _ => {
-                self.unexpected_token(vtunctx)
-            }
+            Token::Semicolon => match &self.args {
+                None => self.unexpected_token(vtunctx),
+                Some(_) => self.parent.upgrade(),
+            },
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
 
 struct KwRequiresParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
-    flags: vtun_host::RequiresFlags
+    flags: vtun_host::RequiresFlags,
 }
 
 impl KwRequiresParsingContext {
     pub fn new(parent: Rc<Mutex<dyn ParsingContext>>) -> Self {
         Self {
             parent: Rc::downgrade(&parent),
-            flags: vtun_host::RequiresFlags::NONE
+            flags: vtun_host::RequiresFlags::NONE,
         }
     }
-    fn handle_string(&mut self, vtunctx: &VtunContext, str: &str) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn handle_string(
+        &mut self,
+        vtunctx: &VtunContext,
+        str: &str,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match str {
             "client" => {
                 self.flags = self.flags | vtun_host::RequiresFlags::CLIENT_ONLY;
                 None
-            },
+            }
             "bidirauth" => {
                 self.flags = self.flags | vtun_host::RequiresFlags::BIDIRECTIONAL_AUTH;
                 None
-            },
+            }
             "encryption" => {
                 self.flags = self.flags | vtun_host::RequiresFlags::ENCRYPTION;
                 None
-            },
+            }
             "integrity" => {
                 self.flags = self.flags | vtun_host::RequiresFlags::INTEGRITY_PROTECTION;
                 None
-            },
+            }
             "3.1" => {
                 self.flags = self.flags | vtun_host::RequiresFlags::BIDIRECTIONAL_AUTH;
                 None
-            },
-            _ => self.unexpected_token(vtunctx)
+            }
+            _ => self.unexpected_token(vtunctx),
         }
     }
     fn unexpected_token(&mut self, ctx: &VtunContext) -> Option<Rc<Mutex<dyn ParsingContext>>> {
@@ -2090,7 +2345,12 @@ impl ParsingContext for KwRequiresParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::Ident(str) => self.handle_string(vtunctx, str.as_str()),
             Token::Quoted(str) => self.handle_string(vtunctx, str.as_str()),
@@ -2100,29 +2360,31 @@ impl ParsingContext for KwRequiresParsingContext {
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(vtunctx)
-            }
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
 
 struct KwAcceptEncryptParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
-    ciphers: Vec<i32>
+    ciphers: Vec<i32>,
 }
 
 impl KwAcceptEncryptParsingContext {
     pub fn new(parent: Rc<Mutex<dyn ParsingContext>>) -> Self {
         Self {
             parent: Rc::downgrade(&parent),
-            ciphers: Vec::new()
+            ciphers: Vec::new(),
         }
     }
-    fn handle_string(&mut self, vtunctx: &VtunContext, str: &str) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn handle_string(
+        &mut self,
+        vtunctx: &VtunContext,
+        str: &str,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         let cipher = match cipher_from_string(str) {
             Ok(cipher) => cipher,
-            Err(_) => return self.unexpected_token(vtunctx)
+            Err(_) => return self.unexpected_token(vtunctx),
         };
         if !self.ciphers.contains(&cipher) {
             self.ciphers.push(cipher);
@@ -2145,7 +2407,12 @@ impl ParsingContext for KwAcceptEncryptParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::Ident(str) => self.handle_string(vtunctx, str.as_str()),
             Token::Quoted(str) => self.handle_string(vtunctx, str.as_str()),
@@ -2155,9 +2422,7 @@ impl ParsingContext for KwAcceptEncryptParsingContext {
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(vtunctx)
-            }
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
@@ -2166,7 +2431,7 @@ struct IntegerOptionParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     token_name: &'static str,
     value: i32,
-    is_set: bool
+    is_set: bool,
 }
 
 impl IntegerOptionParsingContext {
@@ -2175,7 +2440,7 @@ impl IntegerOptionParsingContext {
             parent: Rc::downgrade(&parent),
             token_name,
             value: -1,
-            is_set: false
+            is_set: false,
         }
     }
     fn unexpected_token(&mut self, ctx: &VtunContext) -> Option<Rc<Mutex<dyn ParsingContext>>> {
@@ -2196,7 +2461,12 @@ impl ParsingContext for IntegerOptionParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::Number(value) => {
                 if self.is_set {
@@ -2205,16 +2475,14 @@ impl ParsingContext for IntegerOptionParsingContext {
                 self.value = value as i32;
                 self.is_set = true;
                 None
-            },
+            }
             Token::Semicolon => {
                 if !self.is_set {
                     return self.unexpected_token(vtunctx);
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(vtunctx)
-            }
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
@@ -2223,7 +2491,7 @@ struct StringOptionParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     token_name: &'static str,
     value: String,
-    is_set: bool
+    is_set: bool,
 }
 
 impl StringOptionParsingContext {
@@ -2232,7 +2500,7 @@ impl StringOptionParsingContext {
             parent: Rc::downgrade(&parent),
             token_name,
             value: "".to_string(),
-            is_set: false
+            is_set: false,
         }
     }
     fn unexpected_token(&mut self, ctx: &VtunContext) -> Option<Rc<Mutex<dyn ParsingContext>>> {
@@ -2253,7 +2521,12 @@ impl ParsingContext for StringOptionParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::Ident(value) => {
                 if self.is_set {
@@ -2262,7 +2535,7 @@ impl ParsingContext for StringOptionParsingContext {
                 self.value = value.to_string();
                 self.is_set = true;
                 None
-            },
+            }
             Token::Quoted(value) => {
                 if self.is_set {
                     return self.unexpected_token(vtunctx);
@@ -2270,16 +2543,14 @@ impl ParsingContext for StringOptionParsingContext {
                 self.value = value;
                 self.is_set = true;
                 None
-            },
+            }
             Token::Semicolon => {
                 if !self.is_set {
                     return self.unexpected_token(vtunctx);
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(vtunctx)
-            }
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
@@ -2288,7 +2559,7 @@ struct BoolOptionParsingContext {
     parent: Weak<Mutex<dyn ParsingContext>>,
     token_name: &'static str,
     value: bool,
-    is_set: bool
+    is_set: bool,
 }
 
 impl BoolOptionParsingContext {
@@ -2297,7 +2568,7 @@ impl BoolOptionParsingContext {
             parent: Rc::downgrade(&parent),
             token_name,
             value: false,
-            is_set: false
+            is_set: false,
         }
     }
     fn yes(&mut self) -> Option<Rc<Mutex<dyn ParsingContext>>> {
@@ -2328,16 +2599,19 @@ impl ParsingContext for BoolOptionParsingContext {
         }
     }
 
-    fn token(&mut self, vtunctx: &VtunContext, _ctx: &Rc<Mutex<dyn ParsingContext>>, token: Token) -> Option<Rc<Mutex<dyn ParsingContext>>> {
+    fn token(
+        &mut self,
+        vtunctx: &VtunContext,
+        _ctx: &Rc<Mutex<dyn ParsingContext>>,
+        token: Token,
+    ) -> Option<Rc<Mutex<dyn ParsingContext>>> {
         match token {
             Token::KwYes => self.yes(),
             Token::KwNo => self.no(),
-            Token::Quoted(value) => {
-                match value.as_str() {
-                    "yes" => self.yes(),
-                    "no" => self.no(),
-                    _ => self.unexpected_token(vtunctx)
-                }
+            Token::Quoted(value) => match value.as_str() {
+                "yes" => self.yes(),
+                "no" => self.no(),
+                _ => self.unexpected_token(vtunctx),
             },
             Token::Semicolon => {
                 if !self.is_set {
@@ -2345,9 +2619,7 @@ impl ParsingContext for BoolOptionParsingContext {
                 }
                 self.parent.upgrade()
             }
-            _ => {
-                self.unexpected_token(vtunctx)
-            }
+            _ => self.unexpected_token(vtunctx),
         }
     }
 }
@@ -2376,7 +2648,7 @@ impl VtunConfigRoot {
                         {
                             let mut mctx = ctx.lock().unwrap();
                             match token {
-                                Token::_Comment => {},
+                                Token::_Comment => {}
                                 _ => {
                                     nctx = mctx.token(vtun_ctx, &ctx, token);
                                 }
@@ -2391,10 +2663,12 @@ impl VtunConfigRoot {
                             }
                         }
                         match nctx {
-                            Some(nctx) => { ctx = nctx; },
+                            Some(nctx) => {
+                                ctx = nctx;
+                            }
                             None => {}
                         }
-                    },
+                    }
                     Err(_) => {
                         let msg = format!("Parse error at: {}", lexer.slice());
                         vtun_ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
@@ -2412,7 +2686,7 @@ impl VtunConfigRoot {
         parsed.apply(vtun_ctx);
 
         let root = VtunConfigRoot {
-            host_list: parsed.get_hosts(vtun_ctx)
+            host_list: parsed.get_hosts(vtun_ctx),
         };
 
         Some(root)
@@ -2479,10 +2753,12 @@ fn test_not_dropcaps_and_not_setuid() {
     let test_config = "options {
     };";
     let mut ctx = test_context();
-    assert!(match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
-        Some(_) => true,
-        None => false
-    });
+    assert!(
+        match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
+            Some(_) => true,
+            None => false,
+        }
+    );
     assert!(!ctx.vtun.dropcaps);
     assert!(!ctx.vtun.setuid);
     assert!(!ctx.vtun.setgid);
@@ -2495,10 +2771,12 @@ fn test_dropcaps_and_not_setuid() {
         hardening dropcaps;
     };";
     let mut ctx = test_context();
-    assert!(match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
-        Some(_) => true,
-        None => false
-    });
+    assert!(
+        match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
+            Some(_) => true,
+            None => false,
+        }
+    );
     assert!(ctx.vtun.dropcaps);
     assert!(!ctx.vtun.setuid);
     assert!(!ctx.vtun.setgid);
@@ -2511,10 +2789,12 @@ fn test_setuid_and_not_dropcaps() {
         hardening setuid;
     };";
     let mut ctx = test_context();
-    assert!(match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
-        Some(_) => true,
-        None => false
-    });
+    assert!(
+        match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
+            Some(_) => true,
+            None => false,
+        }
+    );
     assert!(ctx.vtun.setuid);
     assert!(!ctx.vtun.dropcaps);
 }
@@ -2526,10 +2806,12 @@ fn test_setgid_and_not_dropcaps() {
         hardening setgid;
     };";
     let mut ctx = test_context();
-    assert!(match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
-        Some(_) => true,
-        None => false
-    });
+    assert!(
+        match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
+            Some(_) => true,
+            None => false,
+        }
+    );
     assert!(!ctx.vtun.setuid);
     assert!(ctx.vtun.setgid);
     assert!(!ctx.vtun.dropcaps);
@@ -2542,10 +2824,12 @@ fn test_setuid_and_dropcaps() {
         hardening setuid dropcaps;
     };";
     let mut ctx = test_context();
-    assert!(match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
-        Some(_) => true,
-        None => false
-    });
+    assert!(
+        match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
+            Some(_) => true,
+            None => false,
+        }
+    );
     assert!(ctx.vtun.setuid);
     assert!(ctx.vtun.dropcaps);
 }
@@ -2558,10 +2842,12 @@ fn test_setuid_and_dropcaps2() {
         hardening dropcaps;
     };";
     let mut ctx = test_context();
-    assert!(match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
-        Some(_) => true,
-        None => false
-    });
+    assert!(
+        match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
+            Some(_) => true,
+            None => false,
+        }
+    );
     assert!(ctx.vtun.setuid);
     assert!(ctx.vtun.dropcaps);
 }
@@ -2573,15 +2859,17 @@ fn test_setuid_nobody() {
         setuid nobody;
     };";
     let mut ctx = test_context();
-    assert!(match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
-        Some(_) => true,
-        None => false
-    });
+    assert!(
+        match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
+            Some(_) => true,
+            None => false,
+        }
+    );
     assert!(ctx.vtun.setuid);
     assert!(!ctx.vtun.setgid);
     assert!(match ctx.vtun.set_uid_user {
         lfd_mod::SetUidIdentifier::Name(name) => name == "nobody",
-        _ => false
+        _ => false,
     });
 }
 
@@ -2592,15 +2880,17 @@ fn test_setgid_nobody() {
         setgid nobody;
     };";
     let mut ctx = test_context();
-    assert!(match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
-        Some(_) => true,
-        None => false
-    });
+    assert!(
+        match VtunConfigRoot::new_from_string(&mut ctx, test_config) {
+            Some(_) => true,
+            None => false,
+        }
+    );
     assert!(!ctx.vtun.setuid);
     assert!(ctx.vtun.setgid);
     assert!(match ctx.vtun.set_gid_user {
         lfd_mod::SetUidIdentifier::Name(name) => name == "nobody",
-        _ => false
+        _ => false,
     });
 }
 
@@ -2653,9 +2943,12 @@ fn test_cfg_host_requires_integrity_with_wrong_cipher() {
     let hostcfg = config.find_host("hostconf");
     assert!(hostcfg.is_some());
     let hostcfg = hostcfg.unwrap();
-    assert!(hostcfg.requires == (vtun_host::RequiresFlags::INTEGRITY_PROTECTION | vtun_host::RequiresFlags::CLIENT_ONLY));
+    assert!(
+        hostcfg.requires
+            == (vtun_host::RequiresFlags::INTEGRITY_PROTECTION
+                | vtun_host::RequiresFlags::CLIENT_ONLY)
+    );
 }
-
 
 #[cfg(test)]
 #[test]
@@ -2670,7 +2963,11 @@ fn test_cfg_host_requires_integrity_without_cipher() {
     let hostcfg = config.find_host("hostconf");
     assert!(hostcfg.is_some());
     let hostcfg = hostcfg.unwrap();
-    assert!(hostcfg.requires == (vtun_host::RequiresFlags::INTEGRITY_PROTECTION | vtun_host::RequiresFlags::CLIENT_ONLY));
+    assert!(
+        hostcfg.requires
+            == (vtun_host::RequiresFlags::INTEGRITY_PROTECTION
+                | vtun_host::RequiresFlags::CLIENT_ONLY)
+    );
 }
 
 #[cfg(test)]
@@ -2686,7 +2983,10 @@ fn test_cfg_host_requires_encryption_without_cipher() {
     let hostcfg = config.find_host("hostconf");
     assert!(hostcfg.is_some());
     let hostcfg = hostcfg.unwrap();
-    assert!(hostcfg.requires == (vtun_host::RequiresFlags::ENCRYPTION | vtun_host::RequiresFlags::CLIENT_ONLY));
+    assert!(
+        hostcfg.requires
+            == (vtun_host::RequiresFlags::ENCRYPTION | vtun_host::RequiresFlags::CLIENT_ONLY)
+    );
 }
 
 #[cfg(test)]
@@ -2702,7 +3002,12 @@ fn test_cfg_host_requires_encryption_and_integrity_without_cipher() {
     let hostcfg = config.find_host("hostconf");
     assert!(hostcfg.is_some());
     let hostcfg = hostcfg.unwrap();
-    assert!(hostcfg.requires == (vtun_host::RequiresFlags::ENCRYPTION | vtun_host::RequiresFlags::INTEGRITY_PROTECTION | vtun_host::RequiresFlags::CLIENT_ONLY));
+    assert!(
+        hostcfg.requires
+            == (vtun_host::RequiresFlags::ENCRYPTION
+                | vtun_host::RequiresFlags::INTEGRITY_PROTECTION
+                | vtun_host::RequiresFlags::CLIENT_ONLY)
+    );
 }
 
 #[cfg(test)]
@@ -2740,7 +3045,7 @@ fn test_cfg_accept_encrypt() {
     assert!(hostcfg.accepted_cipher.is_some());
     let accepted_cipher = match hostcfg.accepted_cipher {
         Some(ref accepted_cipher) => accepted_cipher,
-        None => panic!("accepted_cipher is None")
+        None => panic!("accepted_cipher is None"),
     };
     assert!(!accepted_cipher.is_empty());
     assert!(!accepted_cipher.contains(&cipher_from_string("aes128ecb").unwrap()));

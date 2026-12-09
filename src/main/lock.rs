@@ -1,36 +1,40 @@
 /*
-    VTun - Virtual Tunnel over TCP/IP network.
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky.
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
-use crate::{lfd_mod, vtun_host};
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 use crate::filedes::FileDes;
 use crate::lfd_mod::VTUN_MULTI_DENY;
 use crate::mainvtun::VtunContext;
 use crate::syslog::SyslogObject;
+use crate::{lfd_mod, vtun_host};
 
 const VTUN_LOCK_DIR: &str = env!("VTUN_LOCK_DIR");
 
-fn create_lock(ctx: &VtunContext, file: &str) -> bool  {
+fn create_lock(ctx: &VtunContext, file: &str) -> bool {
     let pid = unsafe { libc::getpid() };
     let mut success = true;
 
     /* Create temp file */
     let tmp_file = format!("{}_{}_tmp", file, pid);
-    let mut fd = FileDes::open(tmp_file.as_str(), libc::O_WRONLY|libc::O_CREAT|libc::O_TRUNC, 0644);
+    let mut fd = FileDes::open(
+        tmp_file.as_str(),
+        libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+        0644,
+    );
     if !fd.ok() {
         let msg = format!("Can't create temp lock file {}", file);
         ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
@@ -43,11 +47,17 @@ fn create_lock(ctx: &VtunContext, file: &str) -> bool  {
         let str = hold_str.as_bytes();
         if match fd.write(str) {
             Ok(l) => l == str.len(),
-            Err(_) => false
+            Err(_) => false,
         } {
             /* Create lock file */
             let file_nullterm = format!("{}\0", file);
-            if unsafe { libc::link(tmp_file_nullterm.as_ptr() as *const libc::c_char, file_nullterm.as_ptr() as *const libc::c_char) } < 0 {
+            if unsafe {
+                libc::link(
+                    tmp_file_nullterm.as_ptr() as *const libc::c_char,
+                    file_nullterm.as_ptr() as *const libc::c_char,
+                )
+            } < 0
+            {
                 /* Oops, already locked */
                 success = false;
             }
@@ -60,7 +70,9 @@ fn create_lock(ctx: &VtunContext, file: &str) -> bool  {
     fd.close();
 
     /* Remove temp file */
-    unsafe { libc::unlink(tmp_file_nullterm.as_ptr() as *const libc::c_char); }
+    unsafe {
+        libc::unlink(tmp_file_nullterm.as_ptr() as *const libc::c_char);
+    }
 
     success
 }
@@ -98,7 +110,9 @@ pub fn read_lock(ctx: &VtunContext, file: &str) -> libc::pid_t {
     }
 
     /* Check if process is still alive */
-    if unsafe { libc::kill(pid as libc::pid_t, 0) } < 0 && errno::errno() == errno::Errno(libc::ESRCH) {
+    if unsafe { libc::kill(pid as libc::pid_t, 0) } < 0
+        && errno::errno() == errno::Errno(libc::ESRCH)
+    {
         /* Process is dead. Remove stale lock. */
         let filen = format!("{}\0", file);
         if unsafe { libc::unlink(filen.as_ptr() as *mut libc::c_char) } < 0 {
@@ -116,12 +130,14 @@ pub fn lock_host_rs(ctx: &VtunContext, host: &vtun_host::VtunHost) -> bool {
         return true;
     }
 
-    let lock_file = format!("{}/{}",
-                            VTUN_LOCK_DIR,
-                            match host.host {
-                                Some(ref host) => host.as_str(),
-                                None => return false
-                            });
+    let lock_file = format!(
+        "{}/{}",
+        VTUN_LOCK_DIR,
+        match host.host {
+            Some(ref host) => host.as_str(),
+            None => return false,
+        }
+    );
 
     /* Check if lock already exists. */
     let pid = read_lock(ctx, &lock_file);
@@ -166,17 +182,21 @@ pub fn lock_host_rs(ctx: &VtunContext, host: &vtun_host::VtunHost) -> bool {
     create_lock(ctx, lock_file.as_str())
 }
 
-pub fn unlock_host(ctx: &VtunContext, host: &vtun_host::VtunHost)
-{
+pub fn unlock_host(ctx: &VtunContext, host: &vtun_host::VtunHost) {
     if host.multi == lfd_mod::VTUN_MULTI_ALLOW {
         return;
     }
 
-    let lock_file = format!("{}/{}\0",
+    let lock_file = format!(
+        "{}/{}\0",
         VTUN_LOCK_DIR,
-        match host.host { Some(ref host) => host.as_str(), None => return });
+        match host.host {
+            Some(ref host) => host.as_str(),
+            None => return,
+        }
+    );
 
-    if unsafe { libc::unlink(lock_file.as_ptr() as *const libc::c_char) } < 0  {
+    if unsafe { libc::unlink(lock_file.as_ptr() as *const libc::c_char) } < 0 {
         let msg = format!("Unable to remove lock {}", lock_file);
         ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
     }

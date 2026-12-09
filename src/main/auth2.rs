@@ -1,38 +1,38 @@
 /*
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
-use std::io::{PipeReader, PipeWriter, Read, Write};
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
+use crate::auth::VTUN_MESG_SIZE;
+use crate::challenge::VTUN_CHAL_SIZE;
+use crate::challenge2::mix_in_bytes;
+use crate::exitcode::ExitCode;
+use crate::filedes::FileDes;
+use crate::libfuncs::print_p;
+use crate::linkfd::LinkfdCtx;
+use crate::lowpriv::{run_lowpriv_section, LowprivReturnable};
+use crate::mainvtun::VtunContext;
+use crate::syslog::SyslogObject;
+use crate::vtun_host::RequiresFlags;
+use crate::{auth, challenge, challenge2, lfd_mod, libfuncs, setproctitle, vtun_host};
 #[cfg(test)]
-use std::sync::{Arc, Condvar};
+use crate::{cfg_file, mainvtun};
+use libc::time_t;
+use std::io::{PipeReader, PipeWriter, Read, Write};
 #[cfg(test)]
 use std::sync::Mutex;
 #[cfg(test)]
-use std::thread;
-use libc::time_t;
-use crate::filedes::FileDes;
-use crate::linkfd::LinkfdCtx;
-use crate::mainvtun::VtunContext;
+use std::sync::{Arc, Condvar};
 #[cfg(test)]
-use crate::{cfg_file, mainvtun};
-use crate::{auth, challenge, challenge2, lfd_mod, libfuncs, setproctitle, vtun_host};
-use crate::auth::VTUN_MESG_SIZE;
-use crate::challenge2::mix_in_bytes;
-use crate::challenge::VTUN_CHAL_SIZE;
-use crate::exitcode::ExitCode;
-use crate::libfuncs::print_p;
-use crate::lowpriv::{run_lowpriv_section, LowprivReturnable};
-use crate::syslog::SyslogObject;
-use crate::vtun_host::RequiresFlags;
+use std::thread;
 
 trait ToWireForm {
     fn size_for_to_wire_form(&self) -> usize;
@@ -41,19 +41,19 @@ trait ToWireForm {
 
 trait FromWireForm {
     fn size_for_to_binary_form(&self) -> usize;
-    fn to_binary_form(&self, buf: &mut [u8]) -> Result<(),()>;
+    fn to_binary_form(&self, buf: &mut [u8]) -> Result<(), ()>;
 }
 
 impl ToWireForm for [u8] {
     fn size_for_to_wire_form(&self) -> usize {
-        self.len()*2+2
+        self.len() * 2 + 2
     }
     fn to_wire_form(&self, buf: &mut [u8]) {
         buf[0] = b'<';
-        buf[self.len()*2+1] = b'>';
+        buf[self.len() * 2 + 1] = b'>';
         for i in 0..self.len() {
-            buf[i*2+1] = (self[i] >> 4) + b'a';
-            buf[i*2+2] = (self[i] & 0xf) + b'a';
+            buf[i * 2 + 1] = (self[i] >> 4) + b'a';
+            buf[i * 2 + 2] = (self[i] & 0xf) + b'a';
         }
     }
 }
@@ -63,17 +63,17 @@ impl FromWireForm for [u8] {
         if self.len() < 2 {
             return 0;
         }
-        let payload = self.len()-2;
+        let payload = self.len() - 2;
         let remainder = payload % 2;
         (payload / 2) + remainder
     }
-    fn to_binary_form(&self, buf: &mut [u8]) -> Result<(),()> {
-        if self[self.len()-1] != b'>' || self[0] != b'<' {
+    fn to_binary_form(&self, buf: &mut [u8]) -> Result<(), ()> {
+        if self[self.len() - 1] != b'>' || self[0] != b'<' {
             return Err(());
         }
-        for i in 1..self.len()-1 {
+        for i in 1..self.len() - 1 {
             if (i & 1) == 0 {
-                let ind = (i-1)/2;
+                let ind = (i - 1) / 2;
                 let mut val = self[i];
                 if val < b'a' {
                     return Err(());
@@ -84,7 +84,7 @@ impl FromWireForm for [u8] {
                 }
                 buf[ind] |= val;
             } else {
-                let ind = (i-1)/2;
+                let ind = (i - 1) / 2;
                 buf[ind] = self[i];
                 if buf[ind] < b'a' {
                     return Err(());
@@ -136,15 +136,20 @@ fn zeropad_to_slice(slice: &mut [u8], msgparts: &[&[u8]]) {
         }
         remaining -= partlen;
         for i in 0..partlen {
-            slice[off+i] = part[i];
+            slice[off + i] = part[i];
         }
         off += partlen;
     }
 }
 
 trait AuthCandidateConnection {
-    fn write(&self, buf: &[u8]) -> Result<(),()>;
-    fn read_timeout_zeropad(&self, buf: &mut [u8], linkfdctx: &LinkfdCtx, timeout: time_t) -> Result<(), ()>;
+    fn write(&self, buf: &[u8]) -> Result<(), ()>;
+    fn read_timeout_zeropad(
+        &self,
+        buf: &mut [u8],
+        linkfdctx: &LinkfdCtx,
+        timeout: time_t,
+    ) -> Result<(), ()>;
 }
 
 fn write(fd: &FileDes, buf: &[u8]) -> Result<(), ()> {
@@ -154,8 +159,8 @@ fn write(fd: &FileDes, buf: &[u8]) -> Result<(), ()> {
                 return write(fd, &buf[written..]);
             }
             Ok(())
-        },
-        Err(_) => Err(())
+        }
+        Err(_) => Err(()),
     }
 }
 
@@ -163,7 +168,12 @@ impl AuthCandidateConnection for FileDes {
     fn write(&self, buf: &[u8]) -> Result<(), ()> {
         write(self, buf)
     }
-    fn read_timeout_zeropad(&self, buf: &mut [u8], linkfdctx: &LinkfdCtx, timeout: time_t) -> Result<(), ()> {
+    fn read_timeout_zeropad(
+        &self,
+        buf: &mut [u8],
+        linkfdctx: &LinkfdCtx,
+        timeout: time_t,
+    ) -> Result<(), ()> {
         let rd = libfuncs::readn_t(linkfdctx, self, buf, timeout);
         if rd <= 0 {
             return Err(());
@@ -187,153 +197,182 @@ impl AuthCandidateConnection for FileDes {
  */
 pub(crate) struct AuthDecision {
     pub(crate) service_name: String,
-    pub(crate) passwd_digest: [u8; 32]
+    pub(crate) passwd_digest: [u8; 32],
 }
 
 impl LowprivReturnable<AuthDecision> for AuthDecision {
     fn write_to_pipe(&self, w: &mut PipeWriter) -> Result<(), ()> {
         match w.write_all(self.passwd_digest.as_ref()) {
-            Ok(_) => {},
-            Err(_) => return Err(())
+            Ok(_) => {}
+            Err(_) => return Err(()),
         };
         let service_name_len: u64 = self.service_name.as_bytes().len() as u64;
         match w.write_all(&service_name_len.to_ne_bytes()) {
-            Ok(_) => {},
-            Err(_) => return Err(())
+            Ok(_) => {}
+            Err(_) => return Err(()),
         };
         match w.write_all(self.service_name.as_bytes()) {
             Ok(_) => Ok(()),
-            Err(_) => Err(())
+            Err(_) => Err(()),
         }
     }
 
     fn read_from_pipe(r: &mut PipeReader) -> Result<AuthDecision, ()> {
         let mut passwd_digest: [u8; 32] = [0u8; 32];
         match r.read_exact(&mut passwd_digest) {
-            Ok(_) => {},
-            Err(_) => return Err(())
+            Ok(_) => {}
+            Err(_) => return Err(()),
         };
         let mut service_name_len: [u8; 8] = [0u8; 8];
         match r.read_exact(&mut service_name_len) {
-            Ok(_) => {},
-            Err(_) => return Err(())
+            Ok(_) => {}
+            Err(_) => return Err(()),
         };
         let service_name_len: u64 = u64::from_ne_bytes(service_name_len);
         let mut service_name = Vec::<u8>::new();
         service_name.resize(service_name_len as usize, 0u8);
         match r.read_exact(&mut service_name) {
-            Ok(_) => {},
-            Err(_) => return Err(())
+            Ok(_) => {}
+            Err(_) => return Err(()),
         };
         let service_name = String::from_utf8_lossy(service_name.as_ref()).to_string();
         Ok(AuthDecision {
             service_name,
-            passwd_digest
+            passwd_digest,
         })
     }
 }
 
-pub fn auth_server(ctx: &mut VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes) -> Result<vtun_host::VtunHost,ExitCode> {
+pub fn auth_server(
+    ctx: &mut VtunContext,
+    linkfdctx: &LinkfdCtx,
+    fd: &FileDes,
+) -> Result<vtun_host::VtunHost, ExitCode> {
     setproctitle::set_title("protocol negotiation");
     let greeting;
     greeting = format!("VTUN server ver {}\n", lfd_mod::VTUN_VER);
     let salt = challenge2::gen_digest_salt();
     let mut is_forked = false;
-    let decision: Result<AuthDecision,ExitCode> = run_lowpriv_section(ctx, "authentication", &mut is_forked, &mut |ctx: &mut VtunContext| -> Result<AuthDecision,()> {
-        print_p(fd, greeting.as_bytes());
+    let decision: Result<AuthDecision, ExitCode> = run_lowpriv_section(
+        ctx,
+        "authentication",
+        &mut is_forked,
+        &mut |ctx: &mut VtunContext| -> Result<AuthDecision, ()> {
+            print_p(fd, greeting.as_bytes());
 
-        let mut buf = [0u8; VTUN_MESG_SIZE];
-        if libfuncs::readn_t(linkfdctx, fd, &mut buf, ctx.vtun.timeout as time_t + 1) <= 0 {
-            ctx.syslog(lfd_mod::LOG_ERR, "Read from client failed, terminating connection");
-            return Err(());
-        }
-
-        let mut auth2_enabled = true;
-        buf[3] = match buf[3] {
-            b'T' => {
-                auth2_enabled = false;
-                b'T'
-            },
-            b'2' => {
-                auth2_enabled = true;
-                b'T'
+            let mut buf = [0u8; VTUN_MESG_SIZE];
+            if libfuncs::readn_t(linkfdctx, fd, &mut buf, ctx.vtun.timeout as time_t + 1) <= 0 {
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Read from client failed, terminating connection",
+                );
+                return Err(());
             }
-            _ => b'\0'
-        };
 
-        if buf[0] == b'H' && buf[1] == b'O' && buf[2] == b'S' && buf[3] == b'T' && buf[4] == b':' && buf[5] == b' ' {
-            let mut len = VTUN_MESG_SIZE;
-            for i in 6..VTUN_MESG_SIZE {
-                if buf[i] == b'\n' || buf[i] == b'\0' {
-                    len = i;
-                    break;
+            let mut auth2_enabled = true;
+            buf[3] = match buf[3] {
+                b'T' => {
+                    auth2_enabled = false;
+                    b'T'
                 }
-            }
-            let service_name = String::from_utf8_lossy(buf[6..len].as_ref());
-            let host = {
-                let fhost = match ctx.config {
-                    Some(ref config) => {
-                        let host = config.find_host(service_name.as_ref());
-                        match host {
-                            None => None,
-                            Some(host) => {
-                                if (host.requires & vtun_host::RequiresFlags::CLIENT_ONLY) == 0u32 {
-                                    Some(host)
-                                } else {
-                                    None
+                b'2' => {
+                    auth2_enabled = true;
+                    b'T'
+                }
+                _ => b'\0',
+            };
+
+            if buf[0] == b'H'
+                && buf[1] == b'O'
+                && buf[2] == b'S'
+                && buf[3] == b'T'
+                && buf[4] == b':'
+                && buf[5] == b' '
+            {
+                let mut len = VTUN_MESG_SIZE;
+                for i in 6..VTUN_MESG_SIZE {
+                    if buf[i] == b'\n' || buf[i] == b'\0' {
+                        len = i;
+                        break;
+                    }
+                }
+                let service_name = String::from_utf8_lossy(buf[6..len].as_ref());
+                let host = {
+                    let fhost = match ctx.config {
+                        Some(ref config) => {
+                            let host = config.find_host(service_name.as_ref());
+                            match host {
+                                None => None,
+                                Some(host) => {
+                                    if (host.requires & vtun_host::RequiresFlags::CLIENT_ONLY)
+                                        == 0u32
+                                    {
+                                        Some(host)
+                                    } else {
+                                        None
+                                    }
                                 }
                             }
                         }
-                    },
-                    None => None
-                };
-                match fhost {
-                    Some(host) => host.clone(),
-                    None => {
-                        ctx.syslog(lfd_mod::LOG_ERR, "Requested host config not found, terminating connection");
-                        print_p(fd, "ERR\n".as_bytes());
-                        return Err(());
+                        None => None,
+                    };
+                    match fhost {
+                        Some(host) => host.clone(),
+                        None => {
+                            ctx.syslog(
+                                lfd_mod::LOG_ERR,
+                                "Requested host config not found, terminating connection",
+                            );
+                            print_p(fd, "ERR\n".as_bytes());
+                            return Err(());
+                        }
                     }
+                };
+                let auth_result = if auth2_enabled {
+                    match auth_server_chalresp(ctx, linkfdctx, fd, &host, service_name.as_ref()) {
+                        Ok(host) => Ok(host),
+                        Err(_) => Err(()),
+                    }
+                } else {
+                    if (host.requires & RequiresFlags::BIDIRECTIONAL_AUTH) == 0u32 {
+                        auth::auth_server(ctx, linkfdctx, fd, &host)
+                    } else {
+                        Err(())
+                    }
+                };
+                if let Err(_) = auth_result {
+                    print_p(fd, "ERR\n".as_bytes());
                 }
-            };
-            let auth_result = if auth2_enabled {
-                match auth_server_chalresp(ctx, linkfdctx, fd, &host, service_name.as_ref()) {
-                    Ok(host) => Ok(host),
-                    Err(_) => Err(())
+                match auth_result {
+                    Ok(_) => Ok(AuthDecision {
+                        service_name: service_name.to_string(),
+                        passwd_digest: challenge2::digest_passwd(
+                            &salt,
+                            host.passwd.as_ref().unwrap_or(&"".to_string()),
+                        ),
+                    }),
+                    Err(_) => return Err(()),
                 }
             } else {
-                if (host.requires & RequiresFlags::BIDIRECTIONAL_AUTH) == 0u32 {
-                    auth::auth_server(ctx, linkfdctx, fd, &host)
-                } else {
-                    Err(())
-                }
-            };
-            if let Err(_) = auth_result {
-                print_p(fd, "ERR\n".as_bytes());
+                return Err(());
             }
-            match auth_result {
-                Ok(_) => Ok(AuthDecision {
-                    service_name: service_name.to_string(),
-                    passwd_digest: challenge2::digest_passwd(&salt, host.passwd.as_ref().unwrap_or(&"".to_string()))
-                }),
-                Err(_) => return Err(())
-            }
-        } else {
-            return Err(());
-        }
-    });
+        },
+    );
 
     if is_forked {
         return match decision {
             Ok(_) => Err(ExitCode::from_code(0)),
-            Err(exitcode) => Err(exitcode)
+            Err(exitcode) => Err(exitcode),
         };
     }
 
     let decision = match decision {
         Ok(decision) => decision,
         Err(exitcode) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Client not recognized, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Client not recognized, terminating connection",
+            );
             return Err(exitcode);
         }
     };
@@ -343,11 +382,13 @@ pub fn auth_server(ctx: &mut VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes) -
             Some(host) => {
                 match match host.passwd {
                     Some(ref passwd) => Some(passwd),
-                    None => None
+                    None => None,
                 } {
                     Some(passwd) => {
                         let passwd_digest = challenge2::digest_passwd(&salt, passwd);
-                        let matching = if passwd_digest.len() > 0 && passwd_digest.len() == decision.passwd_digest.len() {
+                        let matching = if passwd_digest.len() > 0
+                            && passwd_digest.len() == decision.passwd_digest.len()
+                        {
                             let mut matching = true;
                             for i in 0..passwd_digest.len() {
                                 if passwd_digest[i] != decision.passwd_digest[i] {
@@ -362,23 +403,34 @@ pub fn auth_server(ctx: &mut VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes) -
                         if matching {
                             return Ok(host.clone());
                         }
-                    },
+                    }
                     None => {}
                 }
-            },
+            }
             None => {}
         },
         None => {}
     }
 
-    ctx.syslog(lfd_mod::LOG_ERR, "Client not recognized, terminating connection");
+    ctx.syslog(
+        lfd_mod::LOG_ERR,
+        "Client not recognized, terminating connection",
+    );
     Err(ExitCode::from_code(1))
 }
 
-pub fn auth_client_rs(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, host: &mut vtun_host::VtunHost) -> Result<(),()> {
+pub fn auth_client_rs(
+    ctx: &VtunContext,
+    linkfdctx: &LinkfdCtx,
+    fd: &FileDes,
+    host: &mut vtun_host::VtunHost,
+) -> Result<(), ()> {
     let mut buf = [0u8; VTUN_MESG_SIZE];
     if libfuncs::readn_t(linkfdctx, fd, &mut buf, ctx.vtun.timeout as time_t + 1) <= 0 {
-        ctx.syslog(lfd_mod::LOG_ERR, "Read from client failed, terminating connection");
+        ctx.syslog(
+            lfd_mod::LOG_ERR,
+            "Read from client failed, terminating connection",
+        );
         return Err(());
     }
     let greeting = {
@@ -391,11 +443,14 @@ pub fn auth_client_rs(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, ho
         }
         match str::from_utf8(&buf[0..greeting_len]) {
             Ok(ref str) => str,
-            Err(_) => ""
+            Err(_) => "",
         }
     };
     if !greeting.starts_with("VTUN") {
-        ctx.syslog(lfd_mod::LOG_ERR, "Server does not identify as vtun, terminating connection");
+        ctx.syslog(
+            lfd_mod::LOG_ERR,
+            "Server does not identify as vtun, terminating connection",
+        );
         return Err(());
     }
     let mut version_major = 3;
@@ -426,9 +481,7 @@ pub fn auth_client_rs(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, ho
         let major = major.parse::<u32>();
         let mut minor = minor.parse::<u32>();
         version_major = match major {
-            Ok(major) => {
-                major
-            },
+            Ok(major) => major,
             Err(_) => {
                 minor = Ok(0);
                 3
@@ -454,7 +507,10 @@ pub fn auth_client_rs(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, ho
             let host = match host.host {
                 Some(ref host) => host.as_bytes(),
                 None => {
-                    ctx.syslog(lfd_mod::LOG_ERR, "Host config is invalid, terminating connection");
+                    ctx.syslog(
+                        lfd_mod::LOG_ERR,
+                        "Host config is invalid, terminating connection",
+                    );
                     return Err(());
                 }
             };
@@ -466,7 +522,7 @@ pub fn auth_client_rs(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, ho
         print_p(fd, msg.as_slice());
         match auth_client_chalresp(ctx, linkfdctx, fd, host) {
             Ok(()) => Ok(()),
-            Err(_) => Err(())
+            Err(_) => Err(()),
         }
     } else {
         if (host.requires & RequiresFlags::BIDIRECTIONAL_AUTH) == 0u32 {
@@ -483,7 +539,10 @@ pub fn auth_client_rs(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, ho
                 let host = match host.host {
                     Some(ref host) => host.as_bytes(),
                     None => {
-                        ctx.syslog(lfd_mod::LOG_ERR, "Host config is invalid, terminating connection");
+                        ctx.syslog(
+                            lfd_mod::LOG_ERR,
+                            "Host config is invalid, terminating connection",
+                        );
                         return Err(());
                     }
                 };
@@ -509,17 +568,26 @@ enum AuthServerError {
     HostConfigInvalid,
     EncryptionError,
     AuthenticationError,
-    ClientRejected
+    ClientRejected,
 }
 
-fn auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthCandidateConnection, host: &vtun_host::VtunHost, service_name: &str) -> Result<(),AuthServerError> {
+fn auth_server_chalresp(
+    ctx: &VtunContext,
+    linkfdctx: &LinkfdCtx,
+    fd: &dyn AuthCandidateConnection,
+    host: &vtun_host::VtunHost,
+    service_name: &str,
+) -> Result<(), AuthServerError> {
     let mut client_challenge: [u8; VTUN_CHAL_SIZE] = [0u8; VTUN_CHAL_SIZE];
     let mut padded = [0u8; VTUN_MESG_SIZE];
     let mut tmp = [0u8; VTUN_MESG_SIZE];
     match challenge::gen_chal(&mut client_challenge) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Failed to generate challenge, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Failed to generate challenge, terminating connection",
+            );
             return Err(AuthServerError::GenRandom);
         }
     };
@@ -528,26 +596,41 @@ fn auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
         client_challenge.to_wire_form(tmp);
         zeropad_to_slice(&mut padded, &[b"OK CHAL: ".as_ref(), tmp, b"\n".as_ref()]);
         match fd.write(&padded) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Failed to send challenge, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Failed to send challenge, terminating connection",
+                );
                 return Err(AuthServerError::WriteError);
             }
         };
     }
     mix_in_bytes(&mut client_challenge, service_name.as_bytes());
     match fd.read_timeout_zeropad(&mut padded, linkfdctx, ctx.vtun.timeout as time_t) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Failed to read challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Failed to read challenge response, terminating connection",
+            );
             return Err(AuthServerError::ReadError);
         }
     }
     let passwd;
     {
-        let chalmsg = padded[0] == b'C' && padded[1] == b'H' && padded[2] == b'A' && padded[3] == b'L' && padded[4] == b':' && padded[5] == b' ' && padded[6] == b'<';
+        let chalmsg = padded[0] == b'C'
+            && padded[1] == b'H'
+            && padded[2] == b'A'
+            && padded[3] == b'L'
+            && padded[4] == b':'
+            && padded[5] == b' '
+            && padded[6] == b'<';
         if !chalmsg {
-            ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Incorrect challenge response, terminating connection",
+            );
             return Err(AuthServerError::ProtoError);
         }
         let mut chalresplen = 0;
@@ -559,29 +642,41 @@ fn auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
         }
         let mut chalresp: [u8; VTUN_CHAL_SIZE] = [0u8; VTUN_CHAL_SIZE];
         if chalresplen == 0 || padded[6..chalresplen].size_for_to_binary_form() != VTUN_CHAL_SIZE {
-            ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Incorrect challenge response, terminating connection",
+            );
             return Err(AuthServerError::ProtoError);
         }
         match padded[6..chalresplen].to_binary_form(&mut chalresp) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Incorrect challenge response, terminating connection",
+                );
                 return Err(AuthServerError::ProtoError);
             }
         };
         passwd = match host.passwd {
-            Some(ref passwd ) => passwd.clone(),
+            Some(ref passwd) => passwd.clone(),
             None => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Requested host config does not specify a password, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Requested host config does not specify a password, terminating connection",
+                );
                 return Err(AuthServerError::HostConfigInvalid);
             }
         };
         let mut matching = client_challenge.len() == chalresp.len();
         if matching {
             match challenge2::decrypt_challenge(&mut chalresp, passwd.as_str()) {
-                Ok(_) => {},
+                Ok(_) => {}
                 Err(_) => {
-                    ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+                    ctx.syslog(
+                        lfd_mod::LOG_ERR,
+                        "Incorrect challenge response, terminating connection",
+                    );
                     return Err(AuthServerError::EncryptionError);
                 }
             }
@@ -593,30 +688,52 @@ fn auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
             }
         }
         if !matching {
-            ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Incorrect challenge response, terminating connection",
+            );
             return Err(AuthServerError::AuthenticationError);
         }
     };
     let flags;
     {
         flags = auth::bf2cf(host);
-        zeropad_to_slice(&mut padded, &[b"OK FLAGS: ".as_ref(), flags.as_slice(), b"\n".as_ref()]);
+        zeropad_to_slice(
+            &mut padded,
+            &[b"OK FLAGS: ".as_ref(), flags.as_slice(), b"\n".as_ref()],
+        );
         match fd.write(&padded) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Failed to send flags, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Failed to send flags, terminating connection",
+                );
                 return Err(AuthServerError::WriteError);
             }
         };
     }
     match fd.read_timeout_zeropad(&mut padded, linkfdctx, ctx.vtun.timeout as time_t) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Failed to read challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Failed to read challenge response, terminating connection",
+            );
             return Err(AuthServerError::ReadError);
         }
     }
-    if padded[0] == b'O' && padded[1] == b'K' && padded[2] == b' ' && padded[3] == b'C' && padded[4] == b'H' && padded[5] == b'A' && padded[6] == b'L' && padded[7] == b':' && padded[8] == b' ' && padded[9] == b'<' {
+    if padded[0] == b'O'
+        && padded[1] == b'K'
+        && padded[2] == b' '
+        && padded[3] == b'C'
+        && padded[4] == b'H'
+        && padded[5] == b'A'
+        && padded[6] == b'L'
+        && padded[7] == b':'
+        && padded[8] == b' '
+        && padded[9] == b'<'
+    {
         let mut chalreqlen = 0;
         for i in 10..padded.len() {
             if padded[i] == b'>' {
@@ -625,14 +742,20 @@ fn auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
             }
         }
         if chalreqlen == 0 || padded[9..chalreqlen].size_for_to_binary_form() != VTUN_CHAL_SIZE {
-            ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge request, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Incorrect challenge request, terminating connection",
+            );
             return Err(AuthServerError::ProtoError);
         }
         let mut chalreq: [u8; VTUN_CHAL_SIZE] = [0u8; VTUN_CHAL_SIZE];
         match padded[9..chalreqlen].to_binary_form(&mut chalreq) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge request, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Incorrect challenge request, terminating connection",
+                );
                 return Err(AuthServerError::ProtoError);
             }
         }
@@ -640,7 +763,7 @@ fn auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
             let mut mix_in_bytes = Vec::<u8>::new();
             let host = match host.host {
                 Some(ref host) => host.as_bytes(),
-                None => "".as_bytes()
+                None => "".as_bytes(),
             };
             mix_in_bytes.resize(flags.len() + host.len() + 1, 0u8);
             for i in 0..flags.len() {
@@ -653,9 +776,12 @@ fn auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
             challenge2::mix_in_bytes(&mut chalreq, mix_in_bytes.as_slice());
         }
         match challenge2::encrypt_challenge(&mut chalreq, passwd.as_str()) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Failed to create response for challenge request, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Failed to create response for challenge request, terminating connection",
+                );
                 return Err(AuthServerError::EncryptionError);
             }
         }
@@ -663,27 +789,39 @@ fn auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
         chalreq.to_wire_form(tmp);
         zeropad_to_slice(&mut padded, &[b"CHAL: ".as_ref(), tmp, b"\n".as_ref()]);
         match fd.write(&padded) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Failed to respond to challenge, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Failed to respond to challenge, terminating connection",
+                );
                 return Err(AuthServerError::WriteError);
             }
         };
     } else {
-        ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge request, terminating connection");
+        ctx.syslog(
+            lfd_mod::LOG_ERR,
+            "Incorrect challenge request, terminating connection",
+        );
         return Err(AuthServerError::ProtoError);
     }
     match fd.read_timeout_zeropad(&mut padded, linkfdctx, ctx.vtun.timeout as time_t) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Failed to read challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Failed to read challenge response, terminating connection",
+            );
             return Err(AuthServerError::ReadError);
         }
     }
     if padded[0] == b'O' && padded[1] == b'K' {
         Ok(())
     } else {
-        ctx.syslog(lfd_mod::LOG_ERR, "Client rejected the response, terminating connection");
+        ctx.syslog(
+            lfd_mod::LOG_ERR,
+            "Client rejected the response, terminating connection",
+        );
         Err(AuthServerError::ClientRejected)
     }
 }
@@ -696,12 +834,12 @@ enum AuthClientError {
     WriteError,
     ServerRejected,
     GenerateRandom,
-    AuthenticationError
+    AuthenticationError,
 }
 
 trait ToFromU8buf<const SIZE: usize> {
-    fn to_u8buf(&self) -> [u8;SIZE];
-    fn set_from_u8buf(&mut self, buf: &[u8;SIZE]);
+    fn to_u8buf(&self) -> [u8; SIZE];
+    fn set_from_u8buf(&mut self, buf: &[u8; SIZE]);
 }
 
 pub(crate) struct ClientAuthValues {
@@ -710,7 +848,7 @@ pub(crate) struct ClientAuthValues {
     pub spd_in: i32,
     pub spd_out: i32,
     pub zlevel: i32,
-    pub cipher: i32
+    pub cipher: i32,
 }
 
 fn set_slice(dst: &mut [u8], src: &[u8]) {
@@ -720,7 +858,7 @@ fn set_slice(dst: &mut [u8], src: &[u8]) {
 }
 
 impl ToFromU8buf<24> for ClientAuthValues {
-    fn to_u8buf(&self) -> [u8;24] {
+    fn to_u8buf(&self) -> [u8; 24] {
         let mut buf: [u8; 24] = [0u8; 24];
         set_slice(&mut buf[0..4], &self.flags.to_ne_bytes());
         set_slice(&mut buf[4..8], &self.timeout.to_ne_bytes());
@@ -731,7 +869,7 @@ impl ToFromU8buf<24> for ClientAuthValues {
         buf
     }
 
-    fn set_from_u8buf(&mut self, buf: &[u8;24]) {
+    fn set_from_u8buf(&mut self, buf: &[u8; 24]) {
         let mut bytes: [u8; 4] = [0u8; 4];
         set_slice(&mut bytes, &buf[0..4]);
         self.flags = i32::from_ne_bytes(bytes);
@@ -753,15 +891,15 @@ impl LowprivReturnable<ClientAuthValues> for ClientAuthValues {
         let mut buf = self.to_u8buf();
         match w.write_all(&mut buf) {
             Ok(_) => Ok(()),
-            Err(_) => Err(())
+            Err(_) => Err(()),
         }
     }
 
     fn read_from_pipe(r: &mut PipeReader) -> Result<ClientAuthValues, ()> {
         let mut buf = [0u8; 24];
         match r.read_exact(&mut buf) {
-            Ok(_) => {},
-            Err(_) => return Err(())
+            Ok(_) => {}
+            Err(_) => return Err(()),
         }
         let mut ret = ClientAuthValues {
             flags: 0,
@@ -769,7 +907,7 @@ impl LowprivReturnable<ClientAuthValues> for ClientAuthValues {
             spd_in: 0,
             spd_out: 0,
             zlevel: 0,
-            cipher: 0
+            cipher: 0,
         };
         ret.set_from_u8buf(&buf);
         Ok(ret)
@@ -778,14 +916,14 @@ impl LowprivReturnable<ClientAuthValues> for ClientAuthValues {
 
 pub(crate) struct ClientAuthDecision {
     pub values: ClientAuthValues,
-    pub decision: AuthDecision
+    pub decision: AuthDecision,
 }
 
 impl LowprivReturnable<ClientAuthDecision> for ClientAuthDecision {
     fn write_to_pipe(&self, w: &mut PipeWriter) -> Result<(), ()> {
         match self.values.write_to_pipe(w) {
             Ok(_) => self.decision.write_to_pipe(w),
-            Err(_) => Err(())
+            Err(_) => Err(()),
         }
     }
 
@@ -795,33 +933,54 @@ impl LowprivReturnable<ClientAuthDecision> for ClientAuthDecision {
                 values,
                 decision: match AuthDecision::read_from_pipe(r) {
                     Ok(decision) => decision,
-                    Err(_) => return Err(())
+                    Err(_) => return Err(()),
                 },
             }),
-            Err(_) => Err(())
+            Err(_) => Err(()),
         }
     }
 }
 
-fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthCandidateConnection, host: &mut vtun_host::VtunHost) -> Result<(),AuthClientError> {
+fn auth_client_chalresp(
+    ctx: &VtunContext,
+    linkfdctx: &LinkfdCtx,
+    fd: &dyn AuthCandidateConnection,
+    host: &mut vtun_host::VtunHost,
+) -> Result<(), AuthClientError> {
     let mut padded = [0u8; VTUN_MESG_SIZE];
     let mut flagbuf = [0u8; VTUN_MESG_SIZE];
     let mut tmp = [0u8; VTUN_MESG_SIZE];
     match fd.read_timeout_zeropad(&mut padded, linkfdctx, ctx.vtun.timeout as time_t) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Failed to read challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Failed to read challenge response, terminating connection",
+            );
             return Err(AuthClientError::ReadError);
         }
     }
     let passwd = match host.passwd {
         Some(ref passwd) => passwd.clone(),
         None => {
-            ctx.syslog(lfd_mod::LOG_ERR, "No password for the host config, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "No password for the host config, terminating connection",
+            );
             return Err(AuthClientError::InvalidHostConfig);
         }
     };
-    if padded[0] == b'O' && padded[1] == b'K' && padded[2] == b' ' && padded[3] == b'C' && padded[4] == b'H' && padded[5] == b'A' && padded[6] == b'L' && padded[7] == b':' && padded[8] == b' ' && padded[9] == b'<' {
+    if padded[0] == b'O'
+        && padded[1] == b'K'
+        && padded[2] == b' '
+        && padded[3] == b'C'
+        && padded[4] == b'H'
+        && padded[5] == b'A'
+        && padded[6] == b'L'
+        && padded[7] == b':'
+        && padded[8] == b' '
+        && padded[9] == b'<'
+    {
         let mut chalreqlen = 0;
         for i in 10..padded.len() {
             if padded[i] == b'>' {
@@ -830,26 +989,32 @@ fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
             }
         }
         if chalreqlen == 0 || padded[9..chalreqlen].size_for_to_binary_form() != VTUN_CHAL_SIZE {
-            ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge request, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Incorrect challenge request, terminating connection",
+            );
             return Err(AuthClientError::ProtoError);
         }
         let mut chalreq = [0u8; VTUN_CHAL_SIZE];
         match padded[9..chalreqlen].to_binary_form(&mut chalreq) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge request, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Incorrect challenge request, terminating connection",
+                );
                 return Err(AuthClientError::ProtoError);
             }
         };
         {
             let host = match host.host {
                 Some(ref host) => host.as_bytes(),
-                None => "".as_bytes()
+                None => "".as_bytes(),
             };
             mix_in_bytes(&mut chalreq, host);
         }
         match challenge2::encrypt_challenge(&mut chalreq, passwd.as_str()) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
                 ctx.syslog(lfd_mod::LOG_ERR, "Encryption error, terminating connection");
                 return Err(AuthClientError::EncryptionError);
@@ -859,25 +1024,45 @@ fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
         chalreq.to_wire_form(tmp);
         zeropad_to_slice(&mut padded, &[b"CHAL: ".as_ref(), tmp, b"\n".as_ref()]);
         match fd.write(&padded) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Failed to send challenge response, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Failed to send challenge response, terminating connection",
+                );
                 return Err(AuthClientError::WriteError);
             }
         };
     } else {
-        ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge request, terminating connection");
+        ctx.syslog(
+            lfd_mod::LOG_ERR,
+            "Incorrect challenge request, terminating connection",
+        );
         return Err(AuthClientError::ProtoError);
     }
     match fd.read_timeout_zeropad(&mut padded, linkfdctx, ctx.vtun.timeout as time_t) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Failed to read challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Failed to read challenge response, terminating connection",
+            );
             return Err(AuthClientError::ReadError);
         }
     }
     let flags;
-    if padded[0] == b'O' && padded[1] == b'K' && padded[2] == b' ' && padded[3] == b'F' && padded[4] == b'L' && padded[5] == b'A' && padded[6] == b'G' && padded[7] == b'S' && padded[8] == b':' && padded[9] == b' ' && padded[10] == b'<' {
+    if padded[0] == b'O'
+        && padded[1] == b'K'
+        && padded[2] == b' '
+        && padded[3] == b'F'
+        && padded[4] == b'L'
+        && padded[5] == b'A'
+        && padded[6] == b'G'
+        && padded[7] == b'S'
+        && padded[8] == b':'
+        && padded[9] == b' '
+        && padded[10] == b'<'
+    {
         let mut flagslen = 0;
         for i in 11..padded.len() {
             if padded[i] == b'>' {
@@ -886,7 +1071,10 @@ fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
             }
         }
         if flagslen == 0 {
-            ctx.syslog(lfd_mod::LOG_ERR, "Incorrect server flags response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Incorrect server flags response, terminating connection",
+            );
             return Err(AuthClientError::ProtoError);
         }
         for i in 10..flagslen {
@@ -894,18 +1082,27 @@ fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
         }
         flags = &flagbuf[10..flagslen];
         if !auth::cf2bf(ctx, flags, host) {
-            ctx.syslog(lfd_mod::LOG_ERR, "Invalid config flags from server, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Invalid config flags from server, terminating connection",
+            );
             return Err(AuthClientError::ProtoError);
         }
     } else {
-        ctx.syslog(lfd_mod::LOG_ERR, "Server rejeced connection, terminating connection");
+        ctx.syslog(
+            lfd_mod::LOG_ERR,
+            "Server rejeced connection, terminating connection",
+        );
         return Err(AuthClientError::ServerRejected);
     }
     let mut server_challenge: [u8; VTUN_CHAL_SIZE] = [0u8; VTUN_CHAL_SIZE];
     match challenge::gen_chal(&mut server_challenge) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Failed to generate challenge, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Failed to generate challenge, terminating connection",
+            );
             return Err(AuthClientError::GenerateRandom);
         }
     };
@@ -914,9 +1111,12 @@ fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
         server_challenge.to_wire_form(tmp);
         zeropad_to_slice(&mut padded, &[b"OK CHAL: ".as_ref(), tmp, b"\n".as_ref()]);
         match fd.write(&padded) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Failed to send challenge, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Failed to send challenge, terminating connection",
+                );
                 return Err(AuthClientError::WriteError);
             }
         };
@@ -925,7 +1125,7 @@ fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
         let mut mix_in_bytes = Vec::<u8>::new();
         let host = match host.host {
             Some(ref host) => host.as_bytes(),
-            None => "".as_bytes()
+            None => "".as_bytes(),
         };
         mix_in_bytes.resize(flags.len() + host.len() + 1, 0u8);
         for i in 0..flags.len() {
@@ -938,13 +1138,23 @@ fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
         challenge2::mix_in_bytes(&mut server_challenge, mix_in_bytes.as_slice());
     }
     match fd.read_timeout_zeropad(&mut padded, linkfdctx, ctx.vtun.timeout as time_t) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Failed to read challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Failed to read challenge response, terminating connection",
+            );
             return Err(AuthClientError::ReadError);
         }
     }
-    if padded[0] == b'C' && padded[1] == b'H' && padded[2] == b'A' && padded[3] == b'L' && padded[4] == b':' && padded[5] == b' ' && padded[6] == b'<' {
+    if padded[0] == b'C'
+        && padded[1] == b'H'
+        && padded[2] == b'A'
+        && padded[3] == b'L'
+        && padded[4] == b':'
+        && padded[5] == b' '
+        && padded[6] == b'<'
+    {
         let mut chalresplen = 0;
         for i in 7..padded.len() {
             if padded[i] == b'>' {
@@ -954,22 +1164,31 @@ fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
         }
         let mut chalresp: [u8; VTUN_CHAL_SIZE] = [0u8; VTUN_CHAL_SIZE];
         if chalresplen == 0 || padded[6..chalresplen].size_for_to_binary_form() != VTUN_CHAL_SIZE {
-            ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Incorrect challenge response, terminating connection",
+            );
             return Err(AuthClientError::ProtoError);
         }
         match padded[6..chalresplen].to_binary_form(&mut chalresp) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
-                ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+                ctx.syslog(
+                    lfd_mod::LOG_ERR,
+                    "Incorrect challenge response, terminating connection",
+                );
                 return Err(AuthClientError::ProtoError);
             }
         };
         let mut matching = server_challenge.len() == chalresp.len();
         if matching {
             match challenge2::decrypt_challenge(&mut chalresp, passwd.as_str()) {
-                Ok(_) => {},
+                Ok(_) => {}
                 Err(_) => {
-                    ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+                    ctx.syslog(
+                        lfd_mod::LOG_ERR,
+                        "Incorrect challenge response, terminating connection",
+                    );
                     return Err(AuthClientError::EncryptionError);
                 }
             }
@@ -981,16 +1200,22 @@ fn auth_client_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthC
             }
         }
         if !matching {
-            ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Incorrect challenge response, terminating connection",
+            );
             return Err(AuthClientError::AuthenticationError);
         }
     } else {
-        ctx.syslog(lfd_mod::LOG_ERR, "Incorrect challenge response, terminating connection");
+        ctx.syslog(
+            lfd_mod::LOG_ERR,
+            "Incorrect challenge response, terminating connection",
+        );
         return Err(AuthClientError::ProtoError);
     }
     zeropad_to_slice(&mut padded, &[b"OK\n".as_ref()]);
     match fd.write(&padded) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
             ctx.syslog(lfd_mod::LOG_ERR, "Failed to send, terminating connection");
             return Err(AuthClientError::WriteError);
@@ -1022,12 +1247,12 @@ testconnection2 {
 
 #[cfg(test)]
 struct NaughtyClientState {
-    nextmsg: Option<String>
+    nextmsg: Option<String>,
 }
 
 #[cfg(test)]
 struct NaughtyClient {
-    state: Mutex<NaughtyClientState>
+    state: Mutex<NaughtyClientState>,
 }
 
 #[cfg(test)]
@@ -1052,7 +1277,12 @@ impl AuthCandidateConnection for NaughtyClient {
         Ok(())
     }
 
-    fn read_timeout_zeropad(&self, buf: &mut [u8], _linkfdctx: &LinkfdCtx, _timeout: time_t) -> Result<(), ()> {
+    fn read_timeout_zeropad(
+        &self,
+        buf: &mut [u8],
+        _linkfdctx: &LinkfdCtx,
+        _timeout: time_t,
+    ) -> Result<(), ()> {
         let mut state = self.state.lock().unwrap();
         assert!(state.nextmsg.is_some());
         let msg = state.nextmsg.take().unwrap();
@@ -1073,17 +1303,17 @@ impl AuthCandidateConnection for NaughtyClient {
 enum NaughtyServerStateValue {
     Start,
     PretendAllGood,
-    SendString
+    SendString,
 }
 #[cfg(test)]
 struct NaughtyServerState {
     state: NaughtyServerStateValue,
-    nextmsg: Option<String>
+    nextmsg: Option<String>,
 }
 
 #[cfg(test)]
 struct NaughtyServer {
-    state: Mutex<NaughtyServerState>
+    state: Mutex<NaughtyServerState>,
 }
 
 #[cfg(test)]
@@ -1107,13 +1337,13 @@ impl AuthCandidateConnection for NaughtyServer {
                 assert!(msg.starts_with("CHAL: <"));
                 assert!(msg.ends_with(">"));
                 NaughtyServerStateValue::PretendAllGood
-            },
+            }
             NaughtyServerStateValue::PretendAllGood => {
                 assert!(msg.starts_with("OK CHAL: <"));
                 assert!(msg.ends_with(">"));
                 state.nextmsg = Some(format!("{}\n", msg[3..].to_string()).to_string());
                 NaughtyServerStateValue::SendString
-            },
+            }
             NaughtyServerStateValue::SendString => {
                 assert!(false);
                 NaughtyServerStateValue::SendString
@@ -1122,15 +1352,18 @@ impl AuthCandidateConnection for NaughtyServer {
         Ok(())
     }
 
-    fn read_timeout_zeropad(&self, buf: &mut [u8], _linkfdctx: &LinkfdCtx, _timeout: time_t) -> Result<(), ()> {
+    fn read_timeout_zeropad(
+        &self,
+        buf: &mut [u8],
+        _linkfdctx: &LinkfdCtx,
+        _timeout: time_t,
+    ) -> Result<(), ()> {
         let mut state = self.state.lock().unwrap();
         let msg = match state.state {
             NaughtyServerStateValue::Start => {
                 "OK CHAL: <apllndkecilbgmgjallapamholhllobg>\n".to_string()
-            },
-            NaughtyServerStateValue::PretendAllGood => {
-                "OK FLAGS: <TeKE14>\n".to_string()
-            },
+            }
+            NaughtyServerStateValue::PretendAllGood => "OK FLAGS: <TeKE14>\n".to_string(),
             NaughtyServerStateValue::SendString => {
                 let msg = state.nextmsg.take();
                 assert!(msg.is_some());
@@ -1154,7 +1387,7 @@ impl AuthCandidateConnection for NaughtyServer {
 struct ClientServerEndpoint {
     msgqueue: Vec<Vec<u8>>,
     eof: bool,
-    mitm_flags: bool
+    mitm_flags: bool,
 }
 
 #[cfg(test)]
@@ -1162,22 +1395,22 @@ struct ClientServerPipeState {
     client_endpoint: Mutex<ClientServerEndpoint>,
     client_condvar: Condvar,
     server_endpoint: Mutex<ClientServerEndpoint>,
-    server_condvar: Condvar
+    server_condvar: Condvar,
 }
 
 #[cfg(test)]
 struct ClientServerPipe {
-    state: Arc<ClientServerPipeState>
+    state: Arc<ClientServerPipeState>,
 }
 
 #[cfg(test)]
 struct ClientServerPipeClientEnd {
-    state: Arc<ClientServerPipeState>
+    state: Arc<ClientServerPipeState>,
 }
 
 #[cfg(test)]
 struct ClientServerPipeServerEnd {
-    state: Arc<ClientServerPipeState>
+    state: Arc<ClientServerPipeState>,
 }
 
 #[cfg(test)]
@@ -1188,16 +1421,16 @@ impl ClientServerPipe {
                 client_endpoint: Mutex::new(ClientServerEndpoint {
                     msgqueue: Vec::new(),
                     eof: false,
-                    mitm_flags
+                    mitm_flags,
                 }),
                 client_condvar: Condvar::new(),
                 server_endpoint: Mutex::new(ClientServerEndpoint {
                     msgqueue: Vec::new(),
                     eof: false,
-                    mitm_flags: false
+                    mitm_flags: false,
                 }),
-                server_condvar: Condvar::new()
-            })
+                server_condvar: Condvar::new(),
+            }),
         }
     }
 }
@@ -1206,7 +1439,7 @@ impl ClientServerPipe {
 impl ClientServerPipeClientEnd {
     pub fn new(pipe: &ClientServerPipe) -> Self {
         Self {
-            state: pipe.state.clone()
+            state: pipe.state.clone(),
         }
     }
     pub fn close(&self) {
@@ -1220,7 +1453,7 @@ impl ClientServerPipeClientEnd {
 impl ClientServerPipeServerEnd {
     pub fn new(pipe: &ClientServerPipe) -> Self {
         Self {
-            state: pipe.state.clone()
+            state: pipe.state.clone(),
         }
     }
     pub fn close(&self) {
@@ -1304,7 +1537,12 @@ impl AuthCandidateConnection for ClientServerPipeClientEnd {
         Ok(())
     }
 
-    fn read_timeout_zeropad(&self, buf: &mut [u8], _linkfdctx: &LinkfdCtx, _timeout: time_t) -> Result<(), ()> {
+    fn read_timeout_zeropad(
+        &self,
+        buf: &mut [u8],
+        _linkfdctx: &LinkfdCtx,
+        _timeout: time_t,
+    ) -> Result<(), ()> {
         let state = self.state.clone();
         let mut client_endpoint = state.client_endpoint.lock().unwrap();
         while !client_endpoint.read_ready() {
@@ -1333,7 +1571,12 @@ impl AuthCandidateConnection for ClientServerPipeServerEnd {
         Ok(())
     }
 
-    fn read_timeout_zeropad(&self, buf: &mut [u8], _linkfdctx: &LinkfdCtx, _timeout: time_t) -> Result<(), ()> {
+    fn read_timeout_zeropad(
+        &self,
+        buf: &mut [u8],
+        _linkfdctx: &LinkfdCtx,
+        _timeout: time_t,
+    ) -> Result<(), ()> {
         let state = self.state.clone();
         let mut server_endpoint = state.server_endpoint.lock().unwrap();
         while !server_endpoint.read_ready() {
@@ -1344,11 +1587,16 @@ impl AuthCandidateConnection for ClientServerPipeServerEnd {
 }
 
 #[cfg(test)]
-fn test_auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn AuthCandidateConnection, service_name: &str) -> Result<(),Result<AuthServerError,()>> {
+fn test_auth_server_chalresp(
+    ctx: &VtunContext,
+    linkfdctx: &LinkfdCtx,
+    fd: &dyn AuthCandidateConnection,
+    service_name: &str,
+) -> Result<(), Result<AuthServerError, ()>> {
     let host = {
         let fhost = match ctx.config {
             Some(ref config) => config.find_host(service_name.as_ref()),
-            None => None
+            None => None,
         };
         match fhost {
             Some(host) => host,
@@ -1359,7 +1607,7 @@ fn test_auth_server_chalresp(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &dyn 
     };
     match auth_server_chalresp(ctx, linkfdctx, fd, host, service_name) {
         Ok(_) => Ok(()),
-        Err(error) => Err(Ok(error))
+        Err(error) => Err(Ok(error)),
     }
 }
 
@@ -1370,23 +1618,23 @@ fn test_with_naughty_client() {
     insert_test_config(&mut ctx);
     let linkfdctx: LinkfdCtx = LinkfdCtx::new(&ctx);
     let client = NaughtyClient {
-        state: Mutex::new(NaughtyClientState {
-            nextmsg: None
-        })
+        state: Mutex::new(NaughtyClientState { nextmsg: None }),
     };
     let mut error = AuthServerError::ClientRejected;
-    assert!(match test_auth_server_chalresp(&ctx, &linkfdctx, &client, "testconnection") {
-        Ok(_) => false,
-        Err(err) => {
-            match err {
-                Ok(code) => {
-                    error = code;
-                    true
-                },
-                Err(_) => false
+    assert!(
+        match test_auth_server_chalresp(&ctx, &linkfdctx, &client, "testconnection") {
+            Ok(_) => false,
+            Err(err) => {
+                match err {
+                    Ok(code) => {
+                        error = code;
+                        true
+                    }
+                    Err(_) => false,
+                }
             }
         }
-    });
+    );
     assert!(matches!(error, AuthServerError::AuthenticationError));
 }
 
@@ -1399,8 +1647,8 @@ fn test_with_naughty_server() {
     let server = NaughtyServer {
         state: Mutex::new(NaughtyServerState {
             state: NaughtyServerStateValue::Start,
-            nextmsg: None
-        })
+            nextmsg: None,
+        }),
     };
     assert!(ctx.config.is_some());
     let host = match ctx.config {
@@ -1408,19 +1656,21 @@ fn test_with_naughty_server() {
             let host = config.find_host("testconnection");
             assert!(host.is_some());
             Some(host.unwrap().clone())
-        },
-        None => None
+        }
+        None => None,
     };
     assert!(host.is_some());
     let mut host = host.unwrap();
     let mut error = AuthClientError::EncryptionError;
-    assert!(match auth_client_chalresp(&ctx, &linkfdctx, &server, &mut host) {
-        Ok(_) => false,
-        Err(code) => {
-            error = code;
-            true
+    assert!(
+        match auth_client_chalresp(&ctx, &linkfdctx, &server, &mut host) {
+            Ok(_) => false,
+            Err(code) => {
+                error = code;
+                true
+            }
         }
-    });
+    );
     assert!(matches!(error, AuthClientError::AuthenticationError));
 }
 
@@ -1435,11 +1685,12 @@ fn test_client_server_succesful_auth() {
         let linkfdctx: LinkfdCtx = LinkfdCtx::new(&ctx);
         assert!(ctx.config.is_some());
         println!("Server started");
-        let server_result = test_auth_server_chalresp(&ctx, &linkfdctx, &server_end, "testconnection");
+        let server_result =
+            test_auth_server_chalresp(&ctx, &linkfdctx, &server_end, "testconnection");
         server_end.close();
         assert!(match server_result {
             Ok(_) => true,
-            Err(_) => false
+            Err(_) => false,
         });
         println!("Client authentication was good");
     });
@@ -1453,8 +1704,8 @@ fn test_client_server_succesful_auth() {
             let host = config.find_host("testconnection");
             assert!(host.is_some());
             Some(host.unwrap().clone())
-        },
-        None => None
+        }
+        None => None,
     };
     assert!(host.is_some());
     let mut host = host.unwrap();
@@ -1463,7 +1714,7 @@ fn test_client_server_succesful_auth() {
     client_end.close();
     assert!(match client_result {
         Ok(_) => true,
-        Err(_) => false
+        Err(_) => false,
     });
     println!("Server authentication was good");
     server_handle.join().unwrap();
@@ -1481,7 +1732,8 @@ fn test_client_server_mitm_flags_auth() {
         let linkfdctx: LinkfdCtx = LinkfdCtx::new(&ctx);
         assert!(ctx.config.is_some());
         println!("Server started");
-        let server_result = test_auth_server_chalresp(&ctx, &linkfdctx, &server_end, "testconnection");
+        let server_result =
+            test_auth_server_chalresp(&ctx, &linkfdctx, &server_end, "testconnection");
         server_end.close();
         let mut error = AuthServerError::GenRandom;
         assert!(match server_result {
@@ -1491,8 +1743,8 @@ fn test_client_server_mitm_flags_auth() {
                     Ok(code) => {
                         error = code;
                         true
-                    },
-                    Err(_) => false
+                    }
+                    Err(_) => false,
                 }
             }
         });
@@ -1509,8 +1761,8 @@ fn test_client_server_mitm_flags_auth() {
             let host = config.find_host("testconnection");
             assert!(host.is_some());
             Some(host.unwrap().clone())
-        },
-        None => None
+        }
+        None => None,
     };
     assert!(host.is_some());
     let mut host = host.unwrap();
@@ -1551,8 +1803,8 @@ fn test_client_server_mitm_service_name() {
                     Ok(code) => {
                         error = code;
                         true
-                    },
-                    Err(_) => false
+                    }
+                    Err(_) => false,
                 }
             }
         });
@@ -1568,20 +1820,22 @@ fn test_client_server_mitm_service_name() {
             let host = config.find_host("testconnection");
             assert!(host.is_some());
             Some(host.unwrap().clone())
-        },
-        None => None
+        }
+        None => None,
     };
     assert!(host.is_some());
     let mut host = host.unwrap();
     println!("Client started");
     let mut error = AuthClientError::EncryptionError;
-    assert!(match auth_client_chalresp(&ctx, &linkfdctx, &client_end, &mut host) {
-        Ok(_) => false,
-        Err(code) => {
-            error = code;
-            true
+    assert!(
+        match auth_client_chalresp(&ctx, &linkfdctx, &client_end, &mut host) {
+            Ok(_) => false,
+            Err(code) => {
+                error = code;
+                true
+            }
         }
-    });
+    );
     client_end.close();
     assert!(matches!(error, AuthClientError::ReadError));
     println!("Client finished");

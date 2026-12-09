@@ -1,28 +1,28 @@
 /*
-    VTun - Virtual Tunnel over TCP/IP network.
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky.
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
-use libc::LOG_DAEMON;
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 use crate::vtun_host;
+use libc::LOG_DAEMON;
 
 pub enum SetUidIdentifier {
     Name(String),
     Id(u64),
-    Default
+    Default,
 }
 
 impl Clone for SetUidIdentifier {
@@ -30,7 +30,7 @@ impl Clone for SetUidIdentifier {
         match self {
             SetUidIdentifier::Name(name) => SetUidIdentifier::Name(name.clone()),
             SetUidIdentifier::Id(id) => SetUidIdentifier::Id(*id),
-            SetUidIdentifier::Default => SetUidIdentifier::Default
+            SetUidIdentifier::Default => SetUidIdentifier::Default,
         }
     }
 }
@@ -42,19 +42,19 @@ pub struct VtunOpts {
     pub cfg_file: Option<String>,
     pub pid_file: Option<String>,
 
-    pub shell: Option<String>, /* Shell */
-    pub ppp: Option<String>, /* Command to configure ppp devices */
-    pub ifcfg: Option<String>, /* Command to configure net devices */
-    pub route: Option<String>, /* Command to configure routing */
-    pub fwall: Option<String>, /* Command to configure FireWall */
+    pub shell: Option<String>,   /* Shell */
+    pub ppp: Option<String>,     /* Command to configure ppp devices */
+    pub ifcfg: Option<String>,   /* Command to configure net devices */
+    pub route: Option<String>,   /* Command to configure routing */
+    pub fwall: Option<String>,   /* Command to configure FireWall */
     pub iproute: Option<String>, /* iproute command */
 
-    pub svr_name: Option<String>, /* Server's host name */
+    pub svr_name: Option<String>,       /* Server's host name */
     pub bind_addr: vtun_host::VtunAddr, /* Server should listen on this address */
-    pub svr_type: libc::c_int, /* Server mode */
-    pub syslog: libc::c_int, /* Facility to log messages to syslog under */
-    pub log_to_syslog: bool, /* Log to syslog (true) or to stdout (false) */
-    pub quiet: libc::c_int, /* Be quiet about common errors */
+    pub svr_type: libc::c_int,          /* Server mode */
+    pub syslog: libc::c_int,            /* Facility to log messages to syslog under */
+    pub log_to_syslog: bool,            /* Log to syslog (true) or to stdout (false) */
+    pub quiet: libc::c_int,             /* Be quiet about common errors */
     pub set_uid_user: SetUidIdentifier,
     pub set_gid_user: SetUidIdentifier,
     pub dropcaps: bool,
@@ -117,24 +117,24 @@ pub const VTUN_ENC_CHACHA20POLY1305: libc::c_int = 21;
 pub const VTUN_LEGACY_ENCRYPT: libc::c_int = 999;
 
 /* Mask to drop the flags which will be supplied by the server */
-pub const VTUN_CLNT_MASK: libc::c_int =  0xf000;
+pub const VTUN_CLNT_MASK: libc::c_int = 0xf000;
 
-pub const  VTUN_PERSIST_KEEPIF: libc::c_int =     2;
+pub const VTUN_PERSIST_KEEPIF: libc::c_int = 2;
 
 /* Support for multiple connections */
-pub const VTUN_MULTI_DENY: libc::c_int =	0;  /* no */
-pub const VTUN_MULTI_ALLOW: libc::c_int =	1;  /* yes */
-pub const VTUN_MULTI_KILL: libc::c_int =	2;
+pub const VTUN_MULTI_DENY: libc::c_int = 0; /* no */
+pub const VTUN_MULTI_ALLOW: libc::c_int = 1; /* yes */
+pub const VTUN_MULTI_KILL: libc::c_int = 2;
 
-pub const VTUN_ADDR_IFACE: libc::c_int =	0x01;
-pub const VTUN_ADDR_NAME: libc::c_int =  0x02;
+pub const VTUN_ADDR_IFACE: libc::c_int = 0x01;
+pub const VTUN_ADDR_NAME: libc::c_int = 0x02;
 
-pub const VTUN_STAND_ALONE: libc::c_int =	0;
-pub const VTUN_INETD: libc::c_int =		1;
+pub const VTUN_STAND_ALONE: libc::c_int = 0;
+pub const VTUN_INETD: libc::c_int = 1;
 
-pub const VTUN_NAT_HACK_CLIENT: libc::c_int =	0x4000;
-pub const VTUN_NAT_HACK_SERVER: libc::c_int =	0x8000;
-pub const VTUN_NAT_HACK_MASK: libc::c_int =	VTUN_NAT_HACK_CLIENT | VTUN_NAT_HACK_SERVER;
+pub const VTUN_NAT_HACK_CLIENT: libc::c_int = 0x4000;
+pub const VTUN_NAT_HACK_SERVER: libc::c_int = 0x8000;
+pub const VTUN_NAT_HACK_MASK: libc::c_int = VTUN_NAT_HACK_CLIENT | VTUN_NAT_HACK_SERVER;
 
 pub const VTUN_CONNECT_TIMEOUT: libc::c_int = 30;
 

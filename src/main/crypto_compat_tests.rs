@@ -1,16 +1,16 @@
 /*
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 
 /*
  * Known-answer tests guarding wire compatibility of the encryption modes.
@@ -19,6 +19,12 @@
  * changes what goes on the wire fails here.
  */
 
+use crate::lfd_gcm_encrypt::{LfdGcmDecrypt, LfdGcmEncrypt};
+use crate::lfd_iv_encrypt::{DecryptVec, EncryptVec};
+use crate::lfd_iv_stream_encrypt::{
+    FixedSizeForVariableKeySizeWrapper, StreamEncryptorToEncryptorAndDecryptor,
+};
+use crate::{challenge, challenge2};
 use aes::{Aes128, Aes256};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use aes_gcm_siv::{Aes128GcmSiv, Aes256GcmSiv};
@@ -26,10 +32,6 @@ use blowfish::Blowfish;
 use chacha20poly1305::ChaCha20Poly1305;
 use cipher::consts::{U16, U32};
 use cipher::{KeyInit, KeyIvInit};
-use crate::lfd_gcm_encrypt::{LfdGcmDecrypt, LfdGcmEncrypt};
-use crate::lfd_iv_encrypt::{DecryptVec, EncryptVec};
-use crate::lfd_iv_stream_encrypt::{FixedSizeForVariableKeySizeWrapper, StreamEncryptorToEncryptorAndDecryptor};
-use crate::{challenge, challenge2};
 
 const EXPECTED: &[(&str, &str)] = &[
     ("bf128ecb", "729c1d26b0b68a2b81613c65b60d50b627c75f1d03dc1298413061d4881ef1d6:dd6097548965a38bb8030cd025c0b20e3f84678ed220a32b"),
@@ -92,15 +94,26 @@ fn run<E: EncryptVec<BS>, D: DecryptVec<BS>, const BS: usize>(mut enc: E, mut de
     format!("{}:{}", hex(&buf1), hex(&ct2))
 }
 
-fn ecb<E: KeyInit + EncryptVec<BS>, D: KeyInit + DecryptVec<BS>, const BS: usize>(key_len: usize) -> String {
+fn ecb<E: KeyInit + EncryptVec<BS>, D: KeyInit + DecryptVec<BS>, const BS: usize>(
+    key_len: usize,
+) -> String {
     let key = pattern(key_len, 13, 1);
-    run::<E, D, BS>(E::new_from_slice(&key).unwrap(), D::new_from_slice(&key).unwrap())
+    run::<E, D, BS>(
+        E::new_from_slice(&key).unwrap(),
+        D::new_from_slice(&key).unwrap(),
+    )
 }
 
-fn with_iv<E: KeyIvInit + EncryptVec<BS>, D: KeyIvInit + DecryptVec<BS>, const BS: usize>(key_len: usize, iv_len: usize) -> String {
+fn with_iv<E: KeyIvInit + EncryptVec<BS>, D: KeyIvInit + DecryptVec<BS>, const BS: usize>(
+    key_len: usize,
+    iv_len: usize,
+) -> String {
     let key = pattern(key_len, 13, 1);
     let iv = pattern(iv_len, 17, 9);
-    run::<E, D, BS>(E::new_from_slices(&key, &iv).unwrap(), D::new_from_slices(&key, &iv).unwrap())
+    run::<E, D, BS>(
+        E::new_from_slices(&key, &iv).unwrap(),
+        D::new_from_slices(&key, &iv).unwrap(),
+    )
 }
 
 type Ofb<C> = StreamEncryptorToEncryptorAndDecryptor<ofb::Ofb<C>>;
@@ -108,31 +121,98 @@ type Ofb<C> = StreamEncryptorToEncryptorAndDecryptor<ofb::Ofb<C>>;
 fn compute() -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = Vec::new();
 
-    out.push(("bf128ecb", ecb::<ecb::Encryptor<Blowfish>, ecb::Decryptor<Blowfish>, 8>(16)));
-    out.push(("bf256ecb", ecb::<ecb::Encryptor<Blowfish>, ecb::Decryptor<Blowfish>, 8>(32)));
-    out.push(("aes128ecb", ecb::<ecb::Encryptor<Aes128>, ecb::Decryptor<Aes128>, 16>(16)));
-    out.push(("aes256ecb", ecb::<ecb::Encryptor<Aes256>, ecb::Decryptor<Aes256>, 16>(32)));
+    out.push((
+        "bf128ecb",
+        ecb::<ecb::Encryptor<Blowfish>, ecb::Decryptor<Blowfish>, 8>(16),
+    ));
+    out.push((
+        "bf256ecb",
+        ecb::<ecb::Encryptor<Blowfish>, ecb::Decryptor<Blowfish>, 8>(32),
+    ));
+    out.push((
+        "aes128ecb",
+        ecb::<ecb::Encryptor<Aes128>, ecb::Decryptor<Aes128>, 16>(16),
+    ));
+    out.push((
+        "aes256ecb",
+        ecb::<ecb::Encryptor<Aes256>, ecb::Decryptor<Aes256>, 16>(32),
+    ));
 
-    out.push(("bf128cbc", with_iv::<cbc::Encryptor<Blowfish>, cbc::Decryptor<Blowfish>, 8>(16, 8)));
-    out.push(("bf256cbc", with_iv::<cbc::Encryptor<Blowfish>, cbc::Decryptor<Blowfish>, 8>(32, 8)));
-    out.push(("aes128cbc", with_iv::<cbc::Encryptor<Aes128>, cbc::Decryptor<Aes128>, 16>(16, 16)));
-    out.push(("aes256cbc", with_iv::<cbc::Encryptor<Aes256>, cbc::Decryptor<Aes256>, 16>(32, 16)));
+    out.push((
+        "bf128cbc",
+        with_iv::<cbc::Encryptor<Blowfish>, cbc::Decryptor<Blowfish>, 8>(16, 8),
+    ));
+    out.push((
+        "bf256cbc",
+        with_iv::<cbc::Encryptor<Blowfish>, cbc::Decryptor<Blowfish>, 8>(32, 8),
+    ));
+    out.push((
+        "aes128cbc",
+        with_iv::<cbc::Encryptor<Aes128>, cbc::Decryptor<Aes128>, 16>(16, 16),
+    ));
+    out.push((
+        "aes256cbc",
+        with_iv::<cbc::Encryptor<Aes256>, cbc::Decryptor<Aes256>, 16>(32, 16),
+    ));
 
-    out.push(("bf128cfb", with_iv::<cfb_mode::Encryptor<Blowfish>, cfb_mode::Decryptor<Blowfish>, 8>(16, 8)));
-    out.push(("bf256cfb", with_iv::<cfb_mode::Encryptor<Blowfish>, cfb_mode::Decryptor<Blowfish>, 8>(32, 8)));
-    out.push(("aes128cfb", with_iv::<cfb_mode::Encryptor<Aes128>, cfb_mode::Decryptor<Aes128>, 16>(16, 16)));
-    out.push(("aes256cfb", with_iv::<cfb_mode::Encryptor<Aes256>, cfb_mode::Decryptor<Aes256>, 16>(32, 16)));
+    out.push((
+        "bf128cfb",
+        with_iv::<cfb_mode::Encryptor<Blowfish>, cfb_mode::Decryptor<Blowfish>, 8>(16, 8),
+    ));
+    out.push((
+        "bf256cfb",
+        with_iv::<cfb_mode::Encryptor<Blowfish>, cfb_mode::Decryptor<Blowfish>, 8>(32, 8),
+    ));
+    out.push((
+        "aes128cfb",
+        with_iv::<cfb_mode::Encryptor<Aes128>, cfb_mode::Decryptor<Aes128>, 16>(16, 16),
+    ));
+    out.push((
+        "aes256cfb",
+        with_iv::<cfb_mode::Encryptor<Aes256>, cfb_mode::Decryptor<Aes256>, 16>(32, 16),
+    ));
 
-    out.push(("bf128ofb", with_iv::<Ofb<FixedSizeForVariableKeySizeWrapper<Blowfish, U16>>, Ofb<FixedSizeForVariableKeySizeWrapper<Blowfish, U16>>, 8>(16, 8)));
-    out.push(("bf256ofb", with_iv::<Ofb<FixedSizeForVariableKeySizeWrapper<Blowfish, U32>>, Ofb<FixedSizeForVariableKeySizeWrapper<Blowfish, U32>>, 8>(32, 8)));
+    out.push((
+        "bf128ofb",
+        with_iv::<
+            Ofb<FixedSizeForVariableKeySizeWrapper<Blowfish, U16>>,
+            Ofb<FixedSizeForVariableKeySizeWrapper<Blowfish, U16>>,
+            8,
+        >(16, 8),
+    ));
+    out.push((
+        "bf256ofb",
+        with_iv::<
+            Ofb<FixedSizeForVariableKeySizeWrapper<Blowfish, U32>>,
+            Ofb<FixedSizeForVariableKeySizeWrapper<Blowfish, U32>>,
+            8,
+        >(32, 8),
+    ));
     out.push(("aes128ofb", with_iv::<Ofb<Aes128>, Ofb<Aes128>, 16>(16, 16)));
     out.push(("aes256ofb", with_iv::<Ofb<Aes256>, Ofb<Aes256>, 16>(32, 16)));
 
-    out.push(("aes128gcm", with_iv::<LfdGcmEncrypt<Aes128Gcm, 16>, LfdGcmDecrypt<Aes128Gcm, 16>, 16>(16, 16)));
-    out.push(("aes256gcm", with_iv::<LfdGcmEncrypt<Aes256Gcm, 16>, LfdGcmDecrypt<Aes256Gcm, 16>, 16>(32, 16)));
-    out.push(("aes128gcmsiv", with_iv::<LfdGcmEncrypt<Aes128GcmSiv, 16>, LfdGcmDecrypt<Aes128GcmSiv, 16>, 16>(16, 16)));
-    out.push(("aes256gcmsiv", with_iv::<LfdGcmEncrypt<Aes256GcmSiv, 16>, LfdGcmDecrypt<Aes256GcmSiv, 16>, 16>(32, 16)));
-    out.push(("chacha20poly1305", with_iv::<LfdGcmEncrypt<ChaCha20Poly1305, 16>, LfdGcmDecrypt<ChaCha20Poly1305, 16>, 16>(32, 16)));
+    out.push((
+        "aes128gcm",
+        with_iv::<LfdGcmEncrypt<Aes128Gcm, 16>, LfdGcmDecrypt<Aes128Gcm, 16>, 16>(16, 16),
+    ));
+    out.push((
+        "aes256gcm",
+        with_iv::<LfdGcmEncrypt<Aes256Gcm, 16>, LfdGcmDecrypt<Aes256Gcm, 16>, 16>(32, 16),
+    ));
+    out.push((
+        "aes128gcmsiv",
+        with_iv::<LfdGcmEncrypt<Aes128GcmSiv, 16>, LfdGcmDecrypt<Aes128GcmSiv, 16>, 16>(16, 16),
+    ));
+    out.push((
+        "aes256gcmsiv",
+        with_iv::<LfdGcmEncrypt<Aes256GcmSiv, 16>, LfdGcmDecrypt<Aes256GcmSiv, 16>, 16>(32, 16),
+    ));
+    out.push((
+        "chacha20poly1305",
+        with_iv::<LfdGcmEncrypt<ChaCha20Poly1305, 16>, LfdGcmDecrypt<ChaCha20Poly1305, 16>, 16>(
+            32, 16,
+        ),
+    ));
 
     {
         let mut chal = pattern(challenge::VTUN_CHAL_SIZE, 19, 7);
@@ -157,7 +237,13 @@ fn compute() -> Vec<(&'static str, String)> {
         challenge2::mix_in_bytes(&mut buf, b"mix-in data");
         out.push(("mix_in_bytes", hex(&buf)));
     }
-    out.push(("digest_passwd", hex(&challenge2::digest_passwd(&pattern(16, 31, 17), "s3cret passw0rd"))));
+    out.push((
+        "digest_passwd",
+        hex(&challenge2::digest_passwd(
+            &pattern(16, 31, 17),
+            "s3cret passw0rd",
+        )),
+    ));
 
     out
 }
@@ -169,7 +255,7 @@ fn encryption_wire_compatibility() {
     for (name, value) in &actual {
         println!("    (\"{}\", \"{}\"),", name, value);
         match EXPECTED.iter().find(|(n, _)| n == name) {
-            Some((_, expected)) if expected == value => {},
+            Some((_, expected)) if expected == value => {}
             Some(_) => failures.push(format!("{}: ciphertext changed", name)),
             None => failures.push(format!("{}: no expected value", name)),
         }

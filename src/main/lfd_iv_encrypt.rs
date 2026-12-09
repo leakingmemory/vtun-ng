@@ -1,47 +1,54 @@
 /*
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 
-use std::any::type_name;
-use std::time::{SystemTime, UNIX_EPOCH};
-use cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyInit, KeyIvInit};
-use rand::RngCore;
-use rand::rngs::ThreadRng;
-use crate::syslog::{SyslogObject};
-use crate::{lfd_mod};
+use crate::lfd_mod;
 use crate::linkfd::{LfdMod, LfdModFactory};
 use crate::mainvtun::VtunContext;
+use crate::syslog::SyslogObject;
 use crate::vtun_host::VtunHost;
+use cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyInit, KeyIvInit};
+use rand::rngs::ThreadRng;
+use rand::RngCore;
+use std::any::type_name;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAX_GIBBERISH: u32	= 10;
-const MIN_GIBBERISH: u32   = 1;
-const MAX_GIBBERISH_TIME: u64   = 2;
+const MAX_GIBBERISH: u32 = 10;
+const MIN_GIBBERISH: u32 = 1;
+const MAX_GIBBERISH_TIME: u64 = 2;
 
 pub trait EncryptVec<const BLOCK_SIZE: usize> {
-    fn encrypt_mut(&mut self, data: &mut Vec<u8>, base: usize, len: usize) -> Result<(),()>;
+    fn encrypt_mut(&mut self, data: &mut Vec<u8>, base: usize, len: usize) -> Result<(), ()>;
     fn _get_block_size() -> usize {
         BLOCK_SIZE
     }
 }
 
 pub trait DecryptVec<const BLOCK_SIZE: usize> {
-    fn decrypt_mut(&mut self, data: &mut Vec<u8>) -> Result<(),()>;
+    fn decrypt_mut(&mut self, data: &mut Vec<u8>) -> Result<(), ()>;
     fn _get_block_size() -> usize {
         BLOCK_SIZE
     }
 }
 
-struct LfdIvEncrypt<InitEncryptor,InitDecryptor,Encryptor,Decryptor,const KEY_SIZE: usize,const BLOCK_SIZE: usize> {
+struct LfdIvEncrypt<
+    InitEncryptor,
+    InitDecryptor,
+    Encryptor,
+    Decryptor,
+    const KEY_SIZE: usize,
+    const BLOCK_SIZE: usize,
+> {
     random: ThreadRng,
     key: [u8; KEY_SIZE],
     encryptor: Option<Encryptor>,
@@ -67,25 +74,31 @@ fn log2_for_powers_of_two(n: usize) -> usize {
 }
  */
 
-
 enum ControlFlowDecision {
     Continue,
-    Ignore
+    Ignore,
 }
 
-impl<InitEncryptor: KeyInit + BlockModeEncrypt,InitDecryptor: KeyInit + cipher::BlockSizeUser + BlockModeDecrypt,Encryptor: KeyIvInit,Decryptor: KeyIvInit,const KEY_SIZE: usize,const BLOCK_SIZE: usize> LfdIvEncrypt<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE>
+impl<
+        InitEncryptor: KeyInit + BlockModeEncrypt,
+        InitDecryptor: KeyInit + cipher::BlockSizeUser + BlockModeDecrypt,
+        Encryptor: KeyIvInit,
+        Decryptor: KeyIvInit,
+        const KEY_SIZE: usize,
+        const BLOCK_SIZE: usize,
+    > LfdIvEncrypt<InitEncryptor, InitDecryptor, Encryptor, Decryptor, KEY_SIZE, BLOCK_SIZE>
 /*where -- when rust gets support
-    Assert<{KEY_SIZE == 16 || KEY_SIZE == 32}>: IsTrue,
-    Assert<{BLOCK_SIZE >= 8 && (1 << log2_for_powers_of_two(BLOCK_SIZE)) == BLOCK_SIZE}>: IsTrue*/
+Assert<{KEY_SIZE == 16 || KEY_SIZE == 32}>: IsTrue,
+Assert<{BLOCK_SIZE >= 8 && (1 << log2_for_powers_of_two(BLOCK_SIZE)) == BLOCK_SIZE}>: IsTrue*/
 {
     fn prep_key(passwd: &str) -> [u8; KEY_SIZE] {
         if KEY_SIZE == 32 {
-            let md5_1 = md5::compute(passwd[0..passwd.len()/2].as_bytes());
-            let md5_2 = md5::compute(passwd[passwd.len()/2..].as_bytes());
+            let md5_1 = md5::compute(passwd[0..passwd.len() / 2].as_bytes());
+            let md5_2 = md5::compute(passwd[passwd.len() / 2..].as_bytes());
             let mut key = [0u8; KEY_SIZE];
             for i in 0..md5_1.len() {
                 key[i] = md5_1[i];
-                key[i+16] = md5_2[i];
+                key[i + 16] = md5_2[i];
             }
             key
         } else {
@@ -97,10 +110,10 @@ impl<InitEncryptor: KeyInit + BlockModeEncrypt,InitDecryptor: KeyInit + cipher::
             key
         }
     }
-    pub fn new(ctx: &VtunContext, host: &VtunHost) -> Result<Self,i32> {
+    pub fn new(ctx: &VtunContext, host: &VtunHost) -> Result<Self, i32> {
         let key = match host.passwd {
             Some(ref passwd) => Self::prep_key(passwd.as_str()),
-            None => return Err(0)
+            None => return Err(0),
         };
         let msg = format!("Encryptor for {} starting", type_name::<Encryptor>());
         ctx.syslog(lfd_mod::LOG_INFO, &msg);
@@ -115,7 +128,7 @@ impl<InitEncryptor: KeyInit + BlockModeEncrypt,InitDecryptor: KeyInit + cipher::
             request_send: false,
             _phantom_init_encryptor: std::marker::PhantomData,
             _phantom_init_decryptor: std::marker::PhantomData,
-            seq: 0
+            seq: 0,
         };
         {
             let mut seq_bytes = [0u8; 4];
@@ -125,7 +138,11 @@ impl<InitEncryptor: KeyInit + BlockModeEncrypt,InitDecryptor: KeyInit + cipher::
         Ok(obj)
     }
 
-    fn recv_gibberish_msg(&mut self, ctx: &VtunContext, _msg: &mut [u8]) -> Result<ControlFlowDecision,()> {
+    fn recv_gibberish_msg(
+        &mut self,
+        ctx: &VtunContext,
+        _msg: &mut [u8],
+    ) -> Result<ControlFlowDecision, ()> {
         let first_gibberish = self.gibberish_counter == 0;
         self.gibberish_counter += 1;
         let gibberish_elapsed = if first_gibberish {
@@ -153,63 +170,73 @@ impl<InitEncryptor: KeyInit + BlockModeEncrypt,InitDecryptor: KeyInit + cipher::
         if self.gibberish_counter >= MAX_GIBBERISH || gibberish_elapsed >= MAX_GIBBERISH_TIME {
             self.request_reinit = false;
             self.request_send = true;
-            ctx.syslog(lfd_mod::LOG_ERR, "Other end is taking too long to respond to reinit request, resetting encoder");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Other end is taking too long to respond to reinit request, resetting encoder",
+            );
             self.encryptor = None;
         }
         Ok(ControlFlowDecision::Ignore)
     }
-    fn recv_ivec_msg(&mut self, ctx: &VtunContext, msg: &mut [u8]) -> Result<ControlFlowDecision,()> {
+    fn recv_ivec_msg(
+        &mut self,
+        ctx: &VtunContext,
+        msg: &mut [u8],
+    ) -> Result<ControlFlowDecision, ()> {
         let mut init_decryptor = match InitDecryptor::new_from_slice(&self.key) {
             Ok(decryptor) => decryptor,
-            Err(_) => return Err(())
+            Err(_) => return Err(()),
         };
-        for i in 0..msg.len()/BLOCK_SIZE {
-            let block = <&mut Block::<InitDecryptor>>::try_from(&mut msg[i*BLOCK_SIZE..i*BLOCK_SIZE+BLOCK_SIZE]).unwrap();
+        for i in 0..msg.len() / BLOCK_SIZE {
+            let block = <&mut Block<InitDecryptor>>::try_from(
+                &mut msg[i * BLOCK_SIZE..i * BLOCK_SIZE + BLOCK_SIZE],
+            )
+            .unwrap();
             init_decryptor.decrypt_block(block);
         }
         if msg[0] != b'i' || msg[1] != b'v' || msg[2] != b'e' || msg[3] != b'c' {
             return self.recv_gibberish_msg(ctx, msg);
         }
-        let iv = & msg[4..BLOCK_SIZE+4];
+        let iv = &msg[4..BLOCK_SIZE + 4];
         self.decryptor = Some(match Decryptor::new_from_slices(&self.key, &iv) {
             Ok(decryptor) => decryptor,
-            Err(_) => return Err(())
+            Err(_) => return Err(()),
         });
         self.gibberish_counter = 0;
         Ok(ControlFlowDecision::Continue)
     }
-    fn ivec_msg(&mut self, msg: &mut [u8]) -> Result<(),()> {
+    fn ivec_msg(&mut self, msg: &mut [u8]) -> Result<(), ()> {
         msg[0] = b'i';
         msg[1] = b'v';
         msg[2] = b'e';
         msg[3] = b'c';
-        self.random.fill_bytes(&mut msg[4..BLOCK_SIZE*2]);
+        self.random.fill_bytes(&mut msg[4..BLOCK_SIZE * 2]);
         let mut iv = [0u8; BLOCK_SIZE];
         for i in 0..BLOCK_SIZE {
-            iv[i] = msg[i+4];
+            iv[i] = msg[i + 4];
         }
         self.encryptor = Some(match Encryptor::new_from_slices(&self.key, &iv) {
             Ok(encryptor) => encryptor,
-            Err(_) => return Err(())
+            Err(_) => return Err(()),
         });
         let mut init_encryptor = match InitEncryptor::new_from_slice(&self.key) {
             Ok(encryptor) => encryptor,
-            Err(_) => return Err(())
+            Err(_) => return Err(()),
         };
-        for i in 0..msg.len()/BLOCK_SIZE {
+        for i in 0..msg.len() / BLOCK_SIZE {
             let mut data: [u8; BLOCK_SIZE] = [0u8; BLOCK_SIZE];
             for j in 0..BLOCK_SIZE {
-                data[j] = msg[i*BLOCK_SIZE+j];
+                data[j] = msg[i * BLOCK_SIZE + j];
             }
-            let block = <&mut Block::<InitEncryptor>>::try_from(&mut data[..]).unwrap();
+            let block = <&mut Block<InitEncryptor>>::try_from(&mut data[..]).unwrap();
             init_encryptor.encrypt_block(block);
             for j in 0..BLOCK_SIZE {
-                msg[i*BLOCK_SIZE+j] = block[j];
+                msg[i * BLOCK_SIZE + j] = block[j];
             }
         }
         Ok(())
     }
-    fn recv_seq_msg(&mut self, ctx: &VtunContext, blk: &mut [u8]) -> Result<(),()> {
+    fn recv_seq_msg(&mut self, ctx: &VtunContext, blk: &mut [u8]) -> Result<(), ()> {
         if blk[0] != b's' || blk[1] != b'e' || blk[2] != b'q' || blk[3] != b'#' {
             if blk[0] != b'r' || blk[1] != b's' || blk[2] != b'y' || blk[3] != b'n' {
                 return Err(());
@@ -247,7 +274,7 @@ impl<InitEncryptor: KeyInit + BlockModeEncrypt,InitDecryptor: KeyInit + cipher::
 fn extend_below(buf: &mut Vec<u8>, ext_size: usize) {
     let len = buf.len();
     buf.resize(len + ext_size, 0u8);
-    for i in 1..len+1 {
+    for i in 1..len + 1 {
         buf[len + ext_size - i] = buf[len - i];
     }
     for i in 0..ext_size {
@@ -261,23 +288,23 @@ fn remove_prefix(buf: &mut Vec<u8>, prefix_size: usize) {
         buf.truncate(0);
         return;
     }
-    for i in prefix_size .. len {
-        buf[i-prefix_size] = buf[i];
+    for i in prefix_size..len {
+        buf[i - prefix_size] = buf[i];
     }
     buf.truncate(len - prefix_size);
 }
 
 impl<Encryptor: BlockModeEncrypt, const BLOCK_SIZE: usize> EncryptVec<BLOCK_SIZE> for Encryptor {
     fn encrypt_mut(&mut self, buf: &mut Vec<u8>, base: usize, len: usize) -> Result<(), ()> {
-        for i in base/BLOCK_SIZE..(base+len)/BLOCK_SIZE {
+        for i in base / BLOCK_SIZE..(base + len) / BLOCK_SIZE {
             let mut data: [u8; BLOCK_SIZE] = [0u8; BLOCK_SIZE];
             for j in 0..BLOCK_SIZE {
-                data[j] = buf[i*BLOCK_SIZE + j];
+                data[j] = buf[i * BLOCK_SIZE + j];
             }
-            let block = <&mut Block::<Encryptor>>::try_from(&mut data[..]).unwrap();
+            let block = <&mut Block<Encryptor>>::try_from(&mut data[..]).unwrap();
             self.encrypt_block(block);
             for j in 0..BLOCK_SIZE {
-                buf[i*BLOCK_SIZE + j] = block[j];
+                buf[i * BLOCK_SIZE + j] = block[j];
             }
         }
         Ok(())
@@ -287,20 +314,30 @@ impl<Encryptor: BlockModeEncrypt, const BLOCK_SIZE: usize> EncryptVec<BLOCK_SIZE
 impl<Decryptor: BlockModeDecrypt, const BLOCK_SIZE: usize> DecryptVec<BLOCK_SIZE> for Decryptor {
     fn decrypt_mut(&mut self, buf: &mut Vec<u8>) -> Result<(), ()> {
         let len = buf.len();
-        for i in 0..len/BLOCK_SIZE {
-            let block = <&mut Block::<Decryptor>>::try_from(&mut buf[i*BLOCK_SIZE..(i+1)*BLOCK_SIZE]).unwrap();
+        for i in 0..len / BLOCK_SIZE {
+            let block =
+                <&mut Block<Decryptor>>::try_from(&mut buf[i * BLOCK_SIZE..(i + 1) * BLOCK_SIZE])
+                    .unwrap();
             self.decrypt_block(block);
         }
         Ok(())
     }
 }
 
-impl<InitEncryptor: BlockModeEncrypt+KeyInit,InitDecryptor: BlockModeDecrypt+KeyInit,Encryptor: EncryptVec<BLOCK_SIZE>+KeyIvInit,Decryptor: DecryptVec<BLOCK_SIZE>+KeyIvInit,const KEY_SIZE: usize,const BLOCK_SIZE: usize> LfdMod for LfdIvEncrypt<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE>
+impl<
+        InitEncryptor: BlockModeEncrypt + KeyInit,
+        InitDecryptor: BlockModeDecrypt + KeyInit,
+        Encryptor: EncryptVec<BLOCK_SIZE> + KeyIvInit,
+        Decryptor: DecryptVec<BLOCK_SIZE> + KeyIvInit,
+        const KEY_SIZE: usize,
+        const BLOCK_SIZE: usize,
+    > LfdMod
+    for LfdIvEncrypt<InitEncryptor, InitDecryptor, Encryptor, Decryptor, KEY_SIZE, BLOCK_SIZE>
 /*where -- when rust gets support
-    Assert<{KEY_SIZE == 16 || KEY_SIZE == 32}>: IsTrue,
-    Assert<{BLOCK_SIZE >= 8 && BLOCK_SIZE < 256 && (1 << log2_for_powers_of_two(BLOCK_SIZE)) == BLOCK_SIZE}>: IsTrue*/
+Assert<{KEY_SIZE == 16 || KEY_SIZE == 32}>: IsTrue,
+Assert<{BLOCK_SIZE >= 8 && BLOCK_SIZE < 256 && (1 << log2_for_powers_of_two(BLOCK_SIZE)) == BLOCK_SIZE}>: IsTrue*/
 {
-    fn encode(&mut self, ctx: &VtunContext, buf: &mut Vec<u8>) -> Result<(),()> {
+    fn encode(&mut self, ctx: &VtunContext, buf: &mut Vec<u8>) -> Result<(), ()> {
         self.request_send = false;
         let pad = BLOCK_SIZE - (buf.len() & (BLOCK_SIZE - 1));
         let mut len = buf.len() + pad;
@@ -312,14 +349,14 @@ impl<InitEncryptor: BlockModeEncrypt+KeyInit,InitDecryptor: BlockModeDecrypt+Key
             extend_below(buf, BLOCK_SIZE * 3);
             base = BLOCK_SIZE * 2;
             match self.ivec_msg(&mut buf[0..base]) {
-                Ok(_) => {},
-                Err(_) => return Err(())
+                Ok(_) => {}
+                Err(_) => return Err(()),
             };
-            self.seq_msg(&mut buf[base..base+BLOCK_SIZE]);
+            self.seq_msg(&mut buf[base..base + BLOCK_SIZE]);
             len = len + BLOCK_SIZE;
         } else {
             extend_below(buf, BLOCK_SIZE);
-            self.seq_msg(&mut buf[base..base+BLOCK_SIZE]);
+            self.seq_msg(&mut buf[base..base + BLOCK_SIZE]);
             len = len + BLOCK_SIZE;
         }
         self.seq += 1;
@@ -339,16 +376,14 @@ impl<InitEncryptor: BlockModeEncrypt+KeyInit,InitDecryptor: BlockModeDecrypt+Key
             }
         }
     }
-    fn decode(&mut self, ctx: &VtunContext, buf: &mut Vec<u8>) -> Result<(),()> {
+    fn decode(&mut self, ctx: &VtunContext, buf: &mut Vec<u8>) -> Result<(), ()> {
         let init = self.decryptor.is_none();
         if init {
-            match self.recv_ivec_msg(ctx, &mut buf[0..BLOCK_SIZE*2]) {
-                Ok(decision) => {
-                    match decision {
-                        ControlFlowDecision::Continue => {},
-                        ControlFlowDecision::Ignore => {
-                            return Ok(());
-                        }
+            match self.recv_ivec_msg(ctx, &mut buf[0..BLOCK_SIZE * 2]) {
+                Ok(decision) => match decision {
+                    ControlFlowDecision::Continue => {}
+                    ControlFlowDecision::Ignore => {
+                        return Ok(());
                     }
                 },
                 Err(_) => {
@@ -366,7 +401,7 @@ impl<InitEncryptor: BlockModeEncrypt+KeyInit,InitDecryptor: BlockModeDecrypt+Key
                 return Err(());
             }
         } {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(_) => {
                 ctx.syslog(lfd_mod::LOG_ERR, "Decryptor failed");
                 buf.clear();
@@ -374,10 +409,13 @@ impl<InitEncryptor: BlockModeEncrypt+KeyInit,InitDecryptor: BlockModeDecrypt+Key
             }
         };
         {
-            match self.recv_seq_msg(ctx, &mut buf[0 .. BLOCK_SIZE]) {
-                Ok(()) => {},
+            match self.recv_seq_msg(ctx, &mut buf[0..BLOCK_SIZE]) {
+                Ok(()) => {}
                 Err(()) => {
-                    ctx.syslog(lfd_mod::LOG_ERR, "Decryptor sequence or reinit prefix decoding failed");
+                    ctx.syslog(
+                        lfd_mod::LOG_ERR,
+                        "Decryptor sequence or reinit prefix decoding failed",
+                    );
                     return Err(());
                 }
             };
@@ -398,30 +436,74 @@ impl<InitEncryptor: BlockModeEncrypt+KeyInit,InitDecryptor: BlockModeDecrypt+Key
     }
 }
 
-pub struct LfdIvEncryptFactory<InitEncryptor: KeyInit,InitDecryptor: KeyInit,Encryptor: KeyIvInit, Decryptor: KeyIvInit, const KEY_SIZE: usize, const BLOCK_SIZE: usize> {
+pub struct LfdIvEncryptFactory<
+    InitEncryptor: KeyInit,
+    InitDecryptor: KeyInit,
+    Encryptor: KeyIvInit,
+    Decryptor: KeyIvInit,
+    const KEY_SIZE: usize,
+    const BLOCK_SIZE: usize,
+> {
     _phantom_encryptor: std::marker::PhantomData<Encryptor>,
     _phantom_decryptor: std::marker::PhantomData<Decryptor>,
     _phantom_init_encryptor: std::marker::PhantomData<InitEncryptor>,
-    _phantom_init_decryptor: std::marker::PhantomData<InitDecryptor>
+    _phantom_init_decryptor: std::marker::PhantomData<InitDecryptor>,
 }
 
-impl<InitEncryptor: KeyInit,InitDecryptor: KeyInit,Encryptor: KeyIvInit, Decryptor: KeyIvInit, const KEY_SIZE: usize, const BLOCK_SIZE: usize> LfdIvEncryptFactory<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE> {
+impl<
+        InitEncryptor: KeyInit,
+        InitDecryptor: KeyInit,
+        Encryptor: KeyIvInit,
+        Decryptor: KeyIvInit,
+        const KEY_SIZE: usize,
+        const BLOCK_SIZE: usize,
+    >
+    LfdIvEncryptFactory<InitEncryptor, InitDecryptor, Encryptor, Decryptor, KEY_SIZE, BLOCK_SIZE>
+{
     pub(crate) fn new() -> Self {
         Self {
             _phantom_encryptor: std::marker::PhantomData,
             _phantom_decryptor: std::marker::PhantomData,
             _phantom_init_encryptor: std::marker::PhantomData,
-            _phantom_init_decryptor: std::marker::PhantomData
+            _phantom_init_decryptor: std::marker::PhantomData,
         }
     }
 }
 
-impl<InitEncryptor: KeyInit + BlockModeEncrypt + 'static, InitDecryptor: KeyInit + BlockModeDecrypt + 'static, Encryptor: KeyIvInit + EncryptVec<BLOCK_SIZE> + 'static, Decryptor: KeyIvInit + DecryptVec<BLOCK_SIZE> + 'static, const KEY_SIZE: usize, const BLOCK_SIZE: usize> LfdModFactory for LfdIvEncryptFactory<InitEncryptor,InitDecryptor,Encryptor,Decryptor,KEY_SIZE,BLOCK_SIZE> {
-    fn create(&self, ctx: &VtunContext, host: &mut VtunHost) -> Result<Box<dyn LfdMod>,i32> {
-        let lfd = match LfdIvEncrypt::<InitEncryptor, InitDecryptor, Encryptor, Decryptor, KEY_SIZE, BLOCK_SIZE>::new(ctx, host) {
+impl<
+        InitEncryptor: KeyInit + BlockModeEncrypt + 'static,
+        InitDecryptor: KeyInit + BlockModeDecrypt + 'static,
+        Encryptor: KeyIvInit + EncryptVec<BLOCK_SIZE> + 'static,
+        Decryptor: KeyIvInit + DecryptVec<BLOCK_SIZE> + 'static,
+        const KEY_SIZE: usize,
+        const BLOCK_SIZE: usize,
+    > LfdModFactory
+    for LfdIvEncryptFactory<
+        InitEncryptor,
+        InitDecryptor,
+        Encryptor,
+        Decryptor,
+        KEY_SIZE,
+        BLOCK_SIZE,
+    >
+{
+    fn create(&self, ctx: &VtunContext, host: &mut VtunHost) -> Result<Box<dyn LfdMod>, i32> {
+        let lfd = match LfdIvEncrypt::<
+            InitEncryptor,
+            InitDecryptor,
+            Encryptor,
+            Decryptor,
+            KEY_SIZE,
+            BLOCK_SIZE,
+        >::new(ctx, host)
+        {
             Ok(lfd) => lfd,
             Err(code) => {
-                let msg = format!("Failed to create encryptor for {} (code: {})", type_name::<Encryptor>(), code);
+                let msg = format!(
+                    "Failed to create encryptor for {} (code: {})",
+                    type_name::<Encryptor>(),
+                    code
+                );
                 ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
                 return Err(0);
             }

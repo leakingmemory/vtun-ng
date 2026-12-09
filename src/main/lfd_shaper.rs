@@ -1,32 +1,32 @@
 /*
-    VTun - Virtual Tunnel over TCP/IP network.
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky.
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
-use std::{thread, time};
-use std::time::SystemTime;
-use crate::{lfd_mod, linkfd, vtun_host};
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 use crate::linkfd::LfdMod;
 use crate::mainvtun::VtunContext;
 use crate::syslog::SyslogObject;
+use crate::{lfd_mod, linkfd, vtun_host};
+use std::time::SystemTime;
+use std::{thread, time};
 
 struct LfdShaper {
-    pub bytes : usize,
+    pub bytes: usize,
     pub max_speed: u64,
-    pub last_time: SystemTime
+    pub last_time: SystemTime,
 }
 
 impl LfdShaper {
@@ -46,7 +46,7 @@ impl LfdShaper {
         LfdShaper {
             bytes: 0,
             max_speed,
-            last_time: SystemTime::now()
+            last_time: SystemTime::now(),
         }
     }
     pub fn count(&mut self, len: usize) {
@@ -76,7 +76,7 @@ impl LfdShaper {
              * Sleep about 1 millisec(actual sleep might be longer).
              * This is actually the hack to reduce CPU usage.
              * Without this delay we will consume 100% CPU.
-                 */
+             */
             thread::sleep(time::Duration::from_millis(1));
 
             /* Don't accept input */
@@ -93,18 +93,20 @@ impl LfdShaper {
     }
 }
 
-pub(crate) struct LfdShaperFactory {
-}
+pub(crate) struct LfdShaperFactory {}
 
 impl LfdShaperFactory {
     pub fn new() -> LfdShaperFactory {
-        LfdShaperFactory {
-        }
+        LfdShaperFactory {}
     }
 }
 
 impl linkfd::LfdModFactory for LfdShaperFactory {
-    fn create(&self, ctx: &VtunContext, host: &mut vtun_host::VtunHost) -> Result<Box<dyn LfdMod>,i32> {
+    fn create(
+        &self,
+        ctx: &VtunContext,
+        host: &mut vtun_host::VtunHost,
+    ) -> Result<Box<dyn LfdMod>, i32> {
         Ok(Box::new(LfdShaper::new(ctx, host)))
     }
 }
@@ -113,7 +115,7 @@ impl LfdMod for LfdShaper {
     fn avail_encode(&mut self) -> bool {
         self.avail()
     }
-    fn encode(&mut self, _ctx: &VtunContext, buf: &mut Vec<u8>) -> Result<(),()> {
+    fn encode(&mut self, _ctx: &VtunContext, buf: &mut Vec<u8>) -> Result<(), ()> {
         self.count(buf.len());
         Ok(())
     }

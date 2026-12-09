@@ -1,27 +1,27 @@
 /*
-    VTun - Virtual Tunnel over TCP/IP network.
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky.
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 
-use crate::{cfg_file, exitcode, lfd_mod};
 use crate::lfd_mod::VtunOpts;
 use crate::syslog::SyslogObject;
 #[cfg(test)]
 use crate::vtun_host::VtunAddr;
+use crate::{cfg_file, exitcode, lfd_mod};
 
 /*
  * Options given on the command line. They take precedence over the
@@ -34,7 +34,7 @@ pub struct CmdlineOverrides {
     pub addr: Option<String>,
     pub port: Option<libc::c_int>,
     pub timeout: Option<libc::c_int>,
-    pub persist: bool
+    pub persist: bool,
 }
 
 impl CmdlineOverrides {
@@ -46,7 +46,7 @@ impl CmdlineOverrides {
                     vtun.bind_addr.ip = Some(ip.to_string());
                     vtun.bind_addr.name = None;
                     vtun.bind_addr.type_ = 0;
-                },
+                }
                 Err(_) => {
                     vtun.bind_addr.name = Some(addr.clone());
                     vtun.bind_addr.ip = None;
@@ -70,7 +70,7 @@ pub struct VtunContext {
     pub config: Option<cfg_file::VtunConfigRoot>,
     pub vtun: VtunOpts,
     pub cmdline: CmdlineOverrides,
-    pub is_rmt_fd_connected: bool
+    pub is_rmt_fd_connected: bool,
 }
 
 #[cfg(test)]
@@ -110,13 +110,11 @@ pub fn get_test_context() -> VtunContext {
     }
 }
 
-
-pub fn reread_config(ctx: &mut VtunContext) -> Result<(), exitcode::ExitCode>
-{
+pub fn reread_config(ctx: &mut VtunContext) -> Result<(), exitcode::ExitCode> {
     let cfg_file = match ctx.vtun.cfg_file {
         Some(ref cfg_file) => cfg_file.clone(),
         None => {
-            ctx.syslog(lfd_mod::LOG_ERR,"No config file specified");
+            ctx.syslog(lfd_mod::LOG_ERR, "No config file specified");
             return Err(exitcode::ExitCode::from_code(1));
         }
     };
@@ -128,12 +126,14 @@ pub fn reread_config(ctx: &mut VtunContext) -> Result<(), exitcode::ExitCode>
  * Parsing the config file applies its options section to ctx.vtun, so the
  * command line options are applied again afterwards to take precedence.
  */
-fn install_config(ctx: &mut VtunContext, config: Option<cfg_file::VtunConfigRoot>) -> Result<(), exitcode::ExitCode>
-{
+fn install_config(
+    ctx: &mut VtunContext,
+    config: Option<cfg_file::VtunConfigRoot>,
+) -> Result<(), exitcode::ExitCode> {
     ctx.config = match config {
         Some(config) => Some(config),
         None => {
-            ctx.syslog(lfd_mod::LOG_ERR,"No hosts defined");
+            ctx.syslog(lfd_mod::LOG_ERR, "No hosts defined");
             return Err(exitcode::ExitCode::from_code(1));
         }
     };
@@ -173,7 +173,7 @@ mod tests {
             addr: None,
             port: Some(7000),
             timeout: Some(20),
-            persist: true
+            persist: true,
         };
         load(&mut ctx, CONFIG_WITH_OPTIONS);
         assert_eq!(ctx.vtun.bind_addr.port, 7000);
@@ -209,11 +209,14 @@ mod tests {
     fn cmdline_hostname_listen_address_overrides_config_bindaddr() {
         let mut ctx = get_test_context();
         ctx.cmdline.addr = Some("vpn.example.org".to_string());
-        load(&mut ctx, "options {
+        load(
+            &mut ctx,
+            "options {
             bindaddr {
                 addr 192.168.0.1;
             };
-        };");
+        };",
+        );
         assert_eq!(ctx.vtun.bind_addr.type_, lfd_mod::VTUN_ADDR_NAME);
         assert_eq!(ctx.vtun.bind_addr.name.as_deref(), Some("vpn.example.org"));
         assert_eq!(ctx.vtun.bind_addr.ip, None);
@@ -224,10 +227,13 @@ mod tests {
         let mut ctx = get_test_context();
         ctx.cmdline.port = Some(7000);
         load(&mut ctx, CONFIG_WITH_OPTIONS);
-        load(&mut ctx, "options {
+        load(
+            &mut ctx,
+            "options {
             port 6001;
             timeout 11;
-        };");
+        };",
+        );
         assert_eq!(ctx.vtun.bind_addr.port, 7000);
         /* Not given on the command line, so the reloaded config applies */
         assert_eq!(ctx.vtun.timeout, 11);

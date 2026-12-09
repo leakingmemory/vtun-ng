@@ -1,9 +1,9 @@
 use std::fmt;
 use std::process::Termination;
 
-#[derive(Debug,Clone)]
+#[derive(Debug, Clone)]
 pub struct ErrorCode {
-    code: u8
+    code: u8,
 }
 
 impl fmt::Display for ErrorCode {
@@ -21,30 +21,28 @@ impl Termination for ErrorCode {
 }
 
 pub(crate) struct ExitCode {
-    exit_code: Result<(), ErrorCode>
+    exit_code: Result<(), ErrorCode>,
 }
 
 impl ExitCode {
     pub fn from_code(code: u8) -> Self {
         Self {
-            exit_code: Err(ErrorCode { code })
+            exit_code: Err(ErrorCode { code }),
         }
     }
     pub fn from_error_code(code: &ErrorCode) -> Self {
         Self {
-            exit_code: Err(code.clone())
+            exit_code: Err(code.clone()),
         }
     }
     pub fn ok() -> Self {
-        Self {
-            exit_code: Ok(())
-        }
+        Self { exit_code: Ok(()) }
     }
 
-    pub fn get_exit_code(&self) -> Result<(),ErrorCode> {
+    pub fn get_exit_code(&self) -> Result<(), ErrorCode> {
         if match self.exit_code {
             Ok(_) => true,
-            Err(ref e) => e.code == 0
+            Err(ref e) => e.code == 0,
         } {
             Ok(())
         } else {

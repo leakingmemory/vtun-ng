@@ -1,59 +1,59 @@
 /*
-    VTun - Virtual Tunnel over TCP/IP network.
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky.
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
-use std::{mem, ptr};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, Ordering};
-use signal_hook::low_level;
-use crate::{auth2, lfd_mod, linkfd, lock, mainvtun, netlib, setproctitle, syslog, tunnel};
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 use crate::exitcode::ExitCode;
 use crate::filedes::FileDes;
 use crate::linkfd::LinkfdCtx;
 use crate::mainvtun::VtunContext;
 use crate::syslog::SyslogObject;
+use crate::{auth2, lfd_mod, linkfd, lock, mainvtun, netlib, setproctitle, syslog, tunnel};
+use signal_hook::low_level;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::Arc;
+use std::{mem, ptr};
 
 struct ServerCtx {
     log_to_syslog: bool,
-    server_term: Arc<AtomicI32>
+    server_term: Arc<AtomicI32>,
 }
 
 impl ServerCtx {
     fn new(ctx: &VtunContext) -> Self {
         Self {
             log_to_syslog: ctx.vtun.log_to_syslog,
-            server_term: Arc::new(AtomicI32::new(0))
+            server_term: Arc::new(AtomicI32::new(0)),
         }
     }
     fn set_server_term(&self, server_term: i32) {
         self.server_term.store(server_term, Ordering::Relaxed);
     }
     fn sig_term(&self) {
-        syslog::vtun_syslog(self.log_to_syslog, lfd_mod::LOG_INFO,"Terminated");
+        syslog::vtun_syslog(self.log_to_syslog, lfd_mod::LOG_INFO, "Terminated");
         self.set_server_term(linkfd::VTUN_SIG_TERM);
     }
 }
-fn connection(ctx: &mut VtunContext, sock: FileDes) -> Result<(),ExitCode> {
-    let mut cl_addr : libc::sockaddr_in = unsafe { mem::zeroed() };
+fn connection(ctx: &mut VtunContext, sock: FileDes) -> Result<(), ExitCode> {
+    let mut cl_addr: libc::sockaddr_in = unsafe { mem::zeroed() };
     if !sock.getpeername_sockaddr_in(&mut cl_addr) {
         ctx.syslog(lfd_mod::LOG_ERR, "Can't get peer name");
         return Err(ExitCode::from_code(1));
     }
-    let mut my_addr : libc::sockaddr_in = unsafe { mem::zeroed() };
+    let mut my_addr: libc::sockaddr_in = unsafe { mem::zeroed() };
     if !sock.getsockname_sockaddr_in(&mut my_addr) {
         ctx.syslog(lfd_mod::LOG_ERR, "Can't get local socket address");
         return Err(ExitCode::from_code(1));
@@ -69,13 +69,20 @@ fn connection(ctx: &mut VtunContext, sock: FileDes) -> Result<(),ExitCode> {
             let mut sa: libc::sigaction = unsafe { mem::zeroed() };
             sa.sa_sigaction = libc::SIG_IGN;
             sa.sa_flags = libc::SA_NOCLDWAIT;
-            unsafe { libc::sigaction(libc::SIGHUP, &sa, ptr::null_mut()); }
+            unsafe {
+                libc::sigaction(libc::SIGHUP, &sa, ptr::null_mut());
+            }
 
             {
-                let msg = format!("Session {}[{}:{}] opened",
-                                  match host.host {Some(ref h) => h.as_str(), None => "<none>"},
-                                  ip,
-                                  u16::from_be(cl_addr.sin_port));
+                let msg = format!(
+                    "Session {}[{}:{}] opened",
+                    match host.host {
+                        Some(ref h) => h.as_str(),
+                        None => "<none>",
+                    },
+                    ip,
+                    u16::from_be(cl_addr.sin_port)
+                );
                 ctx.syslog(lfd_mod::LOG_INFO, msg.as_str());
             }
 
@@ -100,17 +107,27 @@ fn connection(ctx: &mut VtunContext, sock: FileDes) -> Result<(),ExitCode> {
 
             match result {
                 Ok(_) => {
-                    let msg = format!("Session {} closed", match host.host {Some(ref h) => h.as_str(), None => "<none>"});
+                    let msg = format!(
+                        "Session {} closed",
+                        match host.host {
+                            Some(ref h) => h.as_str(),
+                            None => "<none>",
+                        }
+                    );
                     ctx.syslog(lfd_mod::LOG_INFO, msg.as_str());
-                },
-                Err(exit_code) => return Err(exit_code)
+                }
+                Err(exit_code) => return Err(exit_code),
             }
         }
         Err(exitcode) => {
             if exitcode.get_exit_code().is_ok() {
                 return Err(exitcode);
             }
-            let msg = format!("Denied connection from {}:{}", ip, u16::from_be(cl_addr.sin_port));
+            let msg = format!(
+                "Denied connection from {}:{}",
+                ip,
+                u16::from_be(cl_addr.sin_port)
+            );
             ctx.syslog(lfd_mod::LOG_INFO, msg.as_str());
         }
     }
@@ -122,12 +139,12 @@ fn listener(ctx: &mut VtunContext) -> Result<(), ExitCode> {
     my_addr.sin_family = libc::AF_INET as libc::sa_family_t;
 
     /* Set listen address */
-    if !netlib::generic_addr_rs(ctx, &mut my_addr, & ctx.vtun.bind_addr) {
+    if !netlib::generic_addr_rs(ctx, &mut my_addr, &ctx.vtun.bind_addr) {
         ctx.syslog(lfd_mod::LOG_ERR, "Can't fill in listen socket");
         return Err(ExitCode::from_code(1));
     }
 
-    let mut s= FileDes::socket(libc::AF_INET, libc::SOCK_STREAM,0);
+    let mut s = FileDes::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
     if !s.ok() {
         ctx.syslog(lfd_mod::LOG_ERR, "Can't create socket");
         return Err(ExitCode::from_code(1));
@@ -149,24 +166,26 @@ fn listener(ctx: &mut VtunContext) -> Result<(), ExitCode> {
 
     let sigterm_restore = {
         let server_ctx = Arc::clone(&server_ctx);
-        match unsafe { low_level::register(libc::SIGTERM, move || {
-            server_ctx.sig_term()
-        }) } {
+        match unsafe { low_level::register(libc::SIGTERM, move || server_ctx.sig_term()) } {
             Ok(id) => Some(id),
-            Err(_) => None
+            Err(_) => None,
         }
     };
     let sigint_restore = {
         let server_ctx = Arc::clone(&server_ctx);
-        match unsafe { low_level::register(libc::SIGINT, move || {
-            server_ctx.sig_term()
-        }) } {
+        match unsafe { low_level::register(libc::SIGINT, move || server_ctx.sig_term()) } {
             Ok(id) => Some(id),
-            Err(_) => None
+            Err(_) => None,
         }
     };
 
-    setproctitle::set_title(format!("waiting for connections on port {}", ctx.vtun.bind_addr.port).as_str());
+    setproctitle::set_title(
+        format!(
+            "waiting for connections on port {}",
+            ctx.vtun.bind_addr.port
+        )
+        .as_str(),
+    );
 
     loop {
         {
@@ -176,7 +195,7 @@ fn listener(ctx: &mut VtunContext) -> Result<(), ExitCode> {
                     break;
                 }
                 match mainvtun::reread_config(ctx) {
-                    Ok(_) => {},
+                    Ok(_) => {}
                     Err(e) => return Err(e),
                 };
             }
@@ -186,8 +205,8 @@ fn listener(ctx: &mut VtunContext) -> Result<(), ExitCode> {
                 if !res {
                     continue;
                 }
-            },
-            Err(_) => continue
+            }
+            Err(_) => continue,
         };
         let mut cl_addr: libc::sockaddr_in = unsafe { mem::zeroed() };
         let mut s1 = match s.accept_sockaddr_in(&mut cl_addr) {
@@ -202,11 +221,11 @@ fn listener(ctx: &mut VtunContext) -> Result<(), ExitCode> {
 
             match sigterm_restore {
                 Some(sig_restore) => low_level::unregister(sig_restore),
-                None => false
+                None => false,
             };
             match sigint_restore {
                 Some(sig_restore) => low_level::unregister(sig_restore),
-                None => false
+                None => false,
             };
 
             return result;
@@ -220,20 +239,20 @@ fn listener(ctx: &mut VtunContext) -> Result<(), ExitCode> {
 
     match sigterm_restore {
         Some(sig_restore) => low_level::unregister(sig_restore),
-        None => false
+        None => false,
     };
     match sigint_restore {
         Some(sig_restore) => low_level::unregister(sig_restore),
-        None => false
+        None => false,
     };
 
     Ok(())
 }
 
-pub fn server_rs(ctx: &mut VtunContext, sock: FileDes) -> Result<(),ExitCode> {
+pub fn server_rs(ctx: &mut VtunContext, sock: FileDes) -> Result<(), ExitCode> {
     let mut sa: libc::sigaction = unsafe { mem::zeroed() };
-    sa.sa_sigaction=libc::SIG_IGN;
-    sa.sa_flags=libc::SA_NOCLDWAIT;
+    sa.sa_sigaction = libc::SIG_IGN;
+    sa.sa_flags = libc::SA_NOCLDWAIT;
     unsafe {
         libc::sigaction(libc::SIGINT, &sa, ptr::null_mut());
         libc::sigaction(libc::SIGQUIT, &sa, ptr::null_mut());
@@ -243,9 +262,13 @@ pub fn server_rs(ctx: &mut VtunContext, sock: FileDes) -> Result<(),ExitCode> {
     }
 
     {
-        let svr_type = if ctx.vtun.svr_type == lfd_mod::VTUN_INETD  { "inetd" } else { "stand" };
+        let svr_type = if ctx.vtun.svr_type == lfd_mod::VTUN_INETD {
+            "inetd"
+        } else {
+            "stand"
+        };
         let msg = format!("VTUN server ver {} ({})", lfd_mod::VTUN_VER, svr_type);
-        ctx.syslog(lfd_mod::LOG_INFO,msg.as_str());
+        ctx.syslog(lfd_mod::LOG_INFO, msg.as_str());
     }
 
     let svr_type = ctx.vtun.svr_type;

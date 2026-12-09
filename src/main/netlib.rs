@@ -1,40 +1,39 @@
-/*  
-    VTun - Virtual Tunnel over TCP/IP network.
+/*
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky. 
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 
-use crate::{lfd_mod, libfuncs, vtun_host};
 use crate::filedes::FileDes;
 use crate::lfd_mod::VTUN_ADDR_NAME;
 use crate::linkfd::LinkfdCtx;
 use crate::mainvtun::VtunContext;
 use crate::syslog::SyslogObject;
+use crate::{lfd_mod, libfuncs, vtun_host};
 /* Connect with timeout */
 pub fn connect_t(s: &FileDes, svr: &libc::sockaddr_in, timeout: libc::time_t) -> bool {
-    let sock_flags= match s.fcntl_getfl() {
+    let sock_flags = match s.fcntl_getfl() {
         Ok(f) => f,
-        Err(_) => return false
+        Err(_) => return false,
     };
     if !s.fcntl_setfl(libc::O_NONBLOCK) {
         return false;
     }
 
-    if !s.connect_sockaddr_in(svr) && errno::errno() != errno::Errno(libc::EINPROGRESS)
-    {
+    if !s.connect_sockaddr_in(svr) && errno::errno() != errno::Errno(libc::EINPROGRESS) {
         return false;
     }
 
@@ -49,13 +48,13 @@ pub fn connect_t(s: &FileDes, svr: &libc::sockaddr_in, timeout: libc::time_t) ->
             if selres {
                 match s.get_so_error() {
                     Ok(e) => errno = e,
-                    Err(_) => return false
+                    Err(_) => return false,
                 }
             } else {
                 errno = libc::ETIMEDOUT;
             }
-        },
-        Err(_) => return false
+        }
+        Err(_) => return false,
     }
 
     s.fcntl_setfl(sock_flags);
@@ -68,8 +67,7 @@ pub fn connect_t(s: &FileDes, svr: &libc::sockaddr_in, timeout: libc::time_t) ->
 }
 
 /* Get interface address */
-fn getifaddr(ifname: &str) -> Option<u32>
-{
+fn getifaddr(ifname: &str) -> Option<u32> {
     let mut s = FileDes::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
     if !s.ok() {
         return None;
@@ -78,7 +76,11 @@ fn getifaddr(ifname: &str) -> Option<u32>
     let mut ifr: libc::ifreq = unsafe { std::mem::zeroed() };
     let ifname = ifname.as_bytes();
     for i in 0..ifname.len() {
-        ifr.ifr_name[i] = if ifname[i] < 128 { ifname[i] as libc::c_char } else { (ifname[i] - 128u8) as libc::c_char - (127 as libc::c_char)};
+        ifr.ifr_name[i] = if ifname[i] < 128 {
+            ifname[i] as libc::c_char
+        } else {
+            (ifname[i] - 128u8) as libc::c_char - (127 as libc::c_char)
+        };
     }
 
     if unsafe { libc::ioctl(s.i_absolutely_need_the_raw_value(), libc::SIOCGIFADDR, &ifr) } < 0 {
@@ -87,24 +89,29 @@ fn getifaddr(ifname: &str) -> Option<u32>
     }
     s.close();
 
-    let addr: *const libc::sockaddr_in = unsafe { &(ifr.ifr_ifru.ifru_addr) as *const libc::sockaddr }.cast();
+    let addr: *const libc::sockaddr_in =
+        unsafe { &(ifr.ifr_ifru.ifru_addr) as *const libc::sockaddr }.cast();
 
-    let s_addr = Some(unsafe { &*addr} .sin_addr.s_addr);
+    let s_addr = Some(unsafe { &*addr }.sin_addr.s_addr);
 
     s_addr
 }
 
 /* Set local address */
-pub fn local_addr_rs(ctx: &VtunContext, addr: &mut libc::sockaddr_in, host: &mut vtun_host::VtunHost, con: Option<&FileDes>) -> bool
-{
+pub fn local_addr_rs(
+    ctx: &VtunContext,
+    addr: &mut libc::sockaddr_in,
+    host: &mut vtun_host::VtunHost,
+    con: Option<&FileDes>,
+) -> bool {
     match con {
         Some(rmt_fd) => {
             /* Use address of the already connected socket. */
             if !rmt_fd.getsockname_sockaddr_in(addr) {
-                ctx.syslog(lfd_mod::LOG_ERR,"Can't get local socket address");
+                ctx.syslog(lfd_mod::LOG_ERR, "Can't get local socket address");
                 return false;
             }
-        },
+        }
         None => {
             if !generic_addr_rs(ctx, addr, &host.src_addr) {
                 return false;
@@ -119,8 +126,11 @@ pub fn local_addr_rs(ctx: &VtunContext, addr: &mut libc::sockaddr_in, host: &mut
     true
 }
 
-pub fn server_addr(ctx: &VtunContext, addr: &mut libc::sockaddr_in, host: &mut vtun_host::VtunHost) -> bool
-{
+pub fn server_addr(
+    ctx: &VtunContext,
+    addr: &mut libc::sockaddr_in,
+    host: &mut vtun_host::VtunHost,
+) -> bool {
     {
         let z: libc::sockaddr_in = unsafe { std::mem::zeroed() };
         *addr = z;
@@ -139,7 +149,9 @@ pub fn server_addr(ctx: &VtunContext, addr: &mut libc::sockaddr_in, host: &mut v
             return false;
         }
     };
-    let hent = dns_lookup::lookup_host(hostname.as_str()).map(|addrs| addrs.collect::<Vec<_>>()).unwrap_or_default();
+    let hent = dns_lookup::lookup_host(hostname.as_str())
+        .map(|addrs| addrs.collect::<Vec<_>>())
+        .unwrap_or_default();
 
     if hent.is_empty() {
         let msg = format!("Can't resolv server address: {}", hostname);
@@ -165,7 +177,11 @@ pub fn server_addr(ctx: &VtunContext, addr: &mut libc::sockaddr_in, host: &mut v
 }
 
 /* Set address by interface name, ip address or hostname */
-pub fn generic_addr_rs(ctx: &VtunContext, addr: &mut libc::sockaddr_in, vaddr: &vtun_host::VtunAddr) -> bool {
+pub fn generic_addr_rs(
+    ctx: &VtunContext,
+    addr: &mut libc::sockaddr_in,
+    vaddr: &vtun_host::VtunAddr,
+) -> bool {
     {
         let z: libc::sockaddr_in = unsafe { std::mem::zeroed() };
         *addr = z;
@@ -200,7 +216,9 @@ pub fn generic_addr_rs(ctx: &VtunContext, addr: &mut libc::sockaddr_in, vaddr: &
                 return false;
             }
         };
-        let hent = dns_lookup::lookup_host(hostname.as_str()).map(|addrs| addrs.collect::<Vec<_>>()).unwrap_or_default();
+        let hent = dns_lookup::lookup_host(hostname.as_str())
+            .map(|addrs| addrs.collect::<Vec<_>>())
+            .unwrap_or_default();
         if hent.is_empty() {
             let msg = format!("Can't resolv local address {}", hostname);
             ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
@@ -239,13 +257,17 @@ pub fn generic_addr_rs(ctx: &VtunContext, addr: &mut libc::sockaddr_in, vaddr: &
  * Establish UDP session with host connected to fd(socket).
  * Returns connected UDP socket or -1 on error.
  */
-pub fn udp_session(ctx: &mut VtunContext, linkfdctx: &LinkfdCtx, host: &mut vtun_host::VtunHost, rmt_fd: &mut FileDes) -> bool
-{
+pub fn udp_session(
+    ctx: &mut VtunContext,
+    linkfdctx: &LinkfdCtx,
+    host: &mut vtun_host::VtunHost,
+    rmt_fd: &mut FileDes,
+) -> bool {
     let mut saddr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
 
     let s = FileDes::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
     if !s.ok() {
-        ctx.syslog(lfd_mod::LOG_ERR,"Can't create socket");
+        ctx.syslog(lfd_mod::LOG_ERR, "Can't create socket");
         return false;
     }
 
@@ -254,12 +276,12 @@ pub fn udp_session(ctx: &mut VtunContext, linkfdctx: &LinkfdCtx, host: &mut vtun
     /* Set local address and port */
     local_addr_rs(ctx, &mut saddr, host, Some(rmt_fd));
     if !s.bind_sockaddr_in(&saddr) {
-        ctx.syslog(lfd_mod::LOG_ERR,"Can't bind to the socket");
+        ctx.syslog(lfd_mod::LOG_ERR, "Can't bind to the socket");
         return false;
     }
 
     if !s.getsockname_sockaddr_in(&mut saddr) {
-        ctx.syslog(lfd_mod::LOG_ERR,"Can't get socket name");
+        ctx.syslog(lfd_mod::LOG_ERR, "Can't get socket name");
         return false;
     }
 
@@ -276,14 +298,14 @@ pub fn udp_session(ctx: &mut VtunContext, linkfdctx: &LinkfdCtx, host: &mut vtun
 
     /* Read port of the other's end UDP socket */
     let mut port = [0u8; 2];
-    if libfuncs::readn_t(linkfdctx, rmt_fd,&mut port,host.timeout as libc::time_t) < 0 {
+    if libfuncs::readn_t(linkfdctx, rmt_fd, &mut port, host.timeout as libc::time_t) < 0 {
         let msg = format!("Can't read port number {}", errno::errno().to_string());
-        ctx.syslog(lfd_mod::LOG_ERR,msg.as_str());
+        ctx.syslog(lfd_mod::LOG_ERR, msg.as_str());
         return false;
     }
 
     if !rmt_fd.getpeername_sockaddr_in(&mut saddr) {
-        ctx.syslog(lfd_mod::LOG_ERR,"Can't get peer name");
+        ctx.syslog(lfd_mod::LOG_ERR, "Can't get peer name");
         return false;
     }
 
@@ -300,7 +322,7 @@ pub fn udp_session(ctx: &mut VtunContext, linkfdctx: &LinkfdCtx, host: &mut vtun
         ctx.is_rmt_fd_connected = false;
     } else {
         if !s.connect_sockaddr_in(&saddr) {
-            ctx.syslog(lfd_mod::LOG_ERR,"Can't connect socket");
+            ctx.syslog(lfd_mod::LOG_ERR, "Can't connect socket");
             return false;
         }
         ctx.is_rmt_fd_connected = true;
@@ -312,6 +334,6 @@ pub fn udp_session(ctx: &mut VtunContext, linkfdctx: &LinkfdCtx, host: &mut vtun
     rmt_fd.close();
     *rmt_fd = s;
 
-    ctx.syslog(lfd_mod::LOG_INFO,"UDP connection initialized");
+    ctx.syslog(lfd_mod::LOG_INFO, "UDP connection initialized");
     true
 }

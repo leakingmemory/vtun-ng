@@ -1,29 +1,30 @@
 /*
-    VTun - Virtual Tunnel over TCP/IP network.
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky.
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
-use std::cmp::PartialEq;
-use crate::{driver, lfd_mod};
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 use crate::filedes::FileDes;
 use crate::mainvtun::VtunContext;
 use crate::syslog::SyslogObject;
+use crate::{driver, lfd_mod};
+use std::cmp::PartialEq;
 
 pub(crate) enum TunDevType {
-    Tun, Tap
+    Tun,
+    Tap,
 }
 
 impl Clone for TunDevType {
@@ -32,12 +33,11 @@ impl Clone for TunDevType {
     }
 }
 
-impl Copy for TunDevType {
-}
+impl Copy for TunDevType {}
 
 pub(crate) struct TunDev {
     pub name: Option<Box<String>>,
-    pub fd: Option<FileDes>
+    pub fd: Option<FileDes>,
 }
 
 #[cfg(target_os = "linux")]
@@ -45,7 +45,7 @@ pub(crate) struct TunDev {
 pub struct TunIfreq {
     pub ifr_name: [libc::c_char; libc::IFNAMSIZ],
     pub ifr_flags: libc::c_short,
-    pub ifr_pad: [u8; 22]
+    pub ifr_pad: [u8; 22],
 }
 
 impl PartialEq<TunDevType> for &TunDevType {
@@ -60,7 +60,7 @@ impl TunDev {
             Some(name) => {
                 let mut dev = TunDev {
                     name: None,
-                    fd: None
+                    fd: None,
                 };
                 if cfg!(target_os = "linux") {
                     if dev.open("/dev/net/tun", dev_type.clone()) {
@@ -79,7 +79,7 @@ impl TunDev {
             None => {
                 let mut dev = TunDev {
                     name: None,
-                    fd: None
+                    fd: None,
                 };
                 if cfg!(target_os = "linux") {
                     if dev.open("/dev/net/tun", dev_type) {
@@ -108,14 +108,17 @@ impl TunDev {
         }
     }
     pub fn new_from_fd(ctx: &VtunContext, fd: FileDes, dev: &str) -> TunDev {
-        let tun = TunDev { name: Some(Box::new(dev.to_string())), fd: Some(fd) };
+        let tun = TunDev {
+            name: Some(Box::new(dev.to_string())),
+            fd: Some(fd),
+        };
         tun.log_open(ctx);
         tun
     }
     pub fn log_open(&self, ctx: &VtunContext) {
         let name = match &self.name {
             None => "none".to_string(),
-            Some(ref name) => name.to_string()
+            Some(ref name) => name.to_string(),
         };
         let msg = format!("Opened device endpoint {}", name);
         ctx.syslog(lfd_mod::LOG_INFO, msg.as_str());
@@ -137,7 +140,7 @@ impl TunDev {
         let mut ifreq: TunIfreq = TunIfreq {
             ifr_name: [0 as libc::c_char; 16],
             ifr_flags,
-            ifr_pad: [0u8; 22]
+            ifr_pad: [0u8; 22],
         };
         if !name.is_none() {
             if name.unwrap().len() > 15 {
@@ -152,10 +155,8 @@ impl TunDev {
             self.name = Some(Box::new(name.unwrap().to_string()));
         }
         if let Some(ref fd) = self.fd {
-            match unsafe {
-                fd.ioctl(libc::TUNSETIFF, &ifreq as *const TunIfreq)
-            } {
-                Ok(_) => {},
+            match unsafe { fd.ioctl(libc::TUNSETIFF, &ifreq as *const TunIfreq) } {
+                Ok(_) => {}
                 Err(_) => {
                     /* TODO - what kernels is this actually needed on?
                     if errno::errno() == libc::EBADFFD {
@@ -195,11 +196,11 @@ impl TunDev {
                     /* Disable extended modes */
                     match unsafe { fd.ioctl_mut_ulong(93, 0) } {
                         Ok(_) => {}
-                        Err(_) => return false
+                        Err(_) => return false,
                     };
                     match unsafe { fd.ioctl_mut_ulong(96, 0) } {
                         Ok(_) => {}
-                        Err(_) => return false
+                        Err(_) => return false,
                     };
                 }
             }
@@ -217,7 +218,7 @@ impl TunDev {
             Some(ref mut fd) => {
                 fd.close();
                 self.fd = None;
-            },
+            }
             None => {}
         };
         self.name = None;
@@ -227,8 +228,8 @@ impl TunDev {
             Some(ref name) => {
                 let name = (**name).clone();
                 Some(Box::new(name))
-            },
-            None => None
+            }
+            None => None,
         }
     }
 }
@@ -244,12 +245,10 @@ impl driver::Driver for TunDev {
     fn write(&self, buf: &[u8]) -> Option<usize> {
         match self.fd {
             None => None,
-            Some(ref fd) => {
-                match fd.write(buf) {
-                    Ok(res) => Some(res),
-                    Err(_) => None
-                }
-            }
+            Some(ref fd) => match fd.write(buf) {
+                Ok(res) => Some(res),
+                Err(_) => None,
+            },
         }
     }
     #[cfg(target_os = "openbsd")]
@@ -258,10 +257,15 @@ impl driver::Driver for TunDev {
             None => None,
             Some(ref fd) => {
                 let tpv: u32 = libc::AF_INET as u32;
-                let tp: [u8; 4] = [(tpv >> 24) as u8, ((tpv >> 16) & 0xFF) as u8, ((tpv >> 8) & 0xFF) as u8, (tpv & 0xFF) as u8];
+                let tp: [u8; 4] = [
+                    (tpv >> 24) as u8,
+                    ((tpv >> 16) & 0xFF) as u8,
+                    ((tpv >> 8) & 0xFF) as u8,
+                    (tpv & 0xFF) as u8,
+                ];
                 match fd.write_both(&tp, buf) {
                     Ok(res) => Some(res),
-                    Err(_) => None
+                    Err(_) => None,
                 }
             }
         }
@@ -278,8 +282,8 @@ impl driver::Driver for TunDev {
                     Ok(res) => {
                         buf.truncate(res);
                         true
-                    },
-                    Err(_) => false
+                    }
+                    Err(_) => false,
                 }
             }
         }
@@ -292,10 +296,16 @@ impl driver::Driver for TunDev {
                 if (buf.len() != len) {
                     buf.resize(len, 0);
                 }
-                let mut tp: [u8; 4] = [0,0,0,0];
+                let mut tp: [u8; 4] = [0, 0, 0, 0];
                 let iov: [libc::iovec; 2] = [
-                    libc::iovec { iov_base: &mut tp as *mut u32 as *mut libc::c_void, iov_len: 4 },
-                    libc::iovec { iov_base: buf.as_mut_ptr() as *mut libc::c_void, iov_len: len }
+                    libc::iovec {
+                        iov_base: &mut tp as *mut u32 as *mut libc::c_void,
+                        iov_len: 4,
+                    },
+                    libc::iovec {
+                        iov_base: buf.as_mut_ptr() as *mut libc::c_void,
+                        iov_len: len,
+                    },
                 ];
                 match fd.read_both(&mut tp, buf) {
                     Ok(res) => {
@@ -305,8 +315,8 @@ impl driver::Driver for TunDev {
                         } else {
                             false
                         }
-                    },
-                    Err(_) => false
+                    }
+                    Err(_) => false,
                 }
             }
         }
@@ -314,13 +324,13 @@ impl driver::Driver for TunDev {
     fn io_fd(&self) -> Option<&FileDes> {
         match self.fd {
             Some(ref fd) => Some(fd),
-            None => None
+            None => None,
         }
     }
     fn detach(&mut self) -> FileDes {
         match self.fd {
             Some(ref mut fd) => fd.move_out(),
-            None => FileDes::new()
+            None => FileDes::new(),
         }
     }
 }

@@ -1,44 +1,43 @@
 /*
-    VTun - Virtual Tunnel over TCP/IP network.
+   VTun - Virtual Tunnel over TCP/IP network.
 
-    Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
-    Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
+   Copyright (C) 1998-2016  Maxim Krasnyansky <max_mk@yahoo.com>
+   Copyright (C) 2025 Jan-Espen Oversand <sigsegv@radiotube.org>
 
-    VTun has been derived from VPPP package by Maxim Krasnyansky.
+   VTun has been derived from VPPP package by Maxim Krasnyansky.
 
-    This program is free software; you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
-    (at your option) any later version.
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-    GNU General Public License for more details.
- */
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+*/
 
 /*
  * Functions to convert binary flags to character string.
- * string format:  <CS64> 
+ * string format:  <CS64>
  * C - compression, S - speed for shaper and so on.
  */
 use crate::challenge::VTUN_CHAL_SIZE;
-use crate::{challenge, lfd_mod, libfuncs, linkfd, lock, setproctitle, vtun_host};
 use crate::filedes::FileDes;
 use crate::libfuncs::print_p;
 use crate::linkfd::LinkfdCtx;
 use crate::mainvtun::VtunContext;
 use crate::syslog::SyslogObject;
+use crate::{challenge, lfd_mod, libfuncs, linkfd, lock, setproctitle, vtun_host};
 
-const ST_INIT: i32 =  0;
-const ST_HOST: i32 =  1;
-const ST_CHAL: i32 =  2;
+const ST_INIT: i32 = 0;
+const ST_HOST: i32 = 1;
+const ST_CHAL: i32 = 2;
 
 /* Authentication message size */
-pub(crate) const VTUN_MESG_SIZE: usize =	50;
+pub(crate) const VTUN_MESG_SIZE: usize = 50;
 
-pub fn bf2cf(host: &vtun_host::VtunHost) -> Vec<u8>
-{
+pub fn bf2cf(host: &vtun_host::VtunHost) -> Vec<u8> {
     let mut str: Vec<u8> = Vec::new();
     str.reserve(20);
 
@@ -62,7 +61,9 @@ pub fn bf2cf(host: &vtun_host::VtunHost) -> Vec<u8>
         str.push(b'u');
     }
 
-    if (host.flags & linkfd::VTUN_SHAPE) != 0 /* && host->spd_in != 0 */ {
+    if (host.flags & linkfd::VTUN_SHAPE) != 0
+    /* && host->spd_in != 0 */
+    {
         let fmt = format!("S{}", host.spd_in);
         str.extend(fmt.as_bytes());
     }
@@ -82,7 +83,8 @@ pub fn bf2cf(host: &vtun_host::VtunHost) -> Vec<u8>
     }
 
     if (host.flags & linkfd::VTUN_ENCRYPT) != 0 {
-        if host.cipher == lfd_mod::VTUN_LEGACY_ENCRYPT { /* use old flag method */
+        if host.cipher == lfd_mod::VTUN_LEGACY_ENCRYPT {
+            /* use old flag method */
             str.push(b'E');
         } else {
             let fmt = format!("E{}", host.cipher);
@@ -95,7 +97,7 @@ pub fn bf2cf(host: &vtun_host::VtunHost) -> Vec<u8>
     str
 }
 
-/* return 1 on success, otherwise 0 
+/* return 1 on success, otherwise 0
    Example:
    FLAGS: <TuE1>
 */
@@ -109,15 +111,17 @@ fn length_of_number(str: &[u8]) -> usize {
     str.len()
 }
 
-pub fn cf2bf(ctx: &VtunContext, str: &[u8], host: &mut vtun_host::VtunHost) -> bool
-{
+pub fn cf2bf(ctx: &VtunContext, str: &[u8], host: &mut vtun_host::VtunHost) -> bool {
     let mut off: usize = 0;
 
     while off < str.len() && str[off] != b'<' {
         off = off + 1;
     }
     {
-        let msg = format!("Remote Server send {}.", std::str::from_utf8(&str[off..str.len()]).unwrap());
+        let msg = format!(
+            "Remote Server send {}.",
+            std::str::from_utf8(&str[off..str.len()]).unwrap()
+        );
         ctx.syslog(lfd_mod::LOG_DEBUG, msg.as_str());
     }
     off = off + 1;
@@ -143,7 +147,9 @@ pub fn cf2bf(ctx: &VtunContext, str: &[u8], host: &mut vtun_host::VtunHost) -> b
             if num_len == 0 {
                 return false;
             }
-            let num = str[off + 1..off + 1 + num_len].iter().fold(0, |acc, &x| acc * 10 + (x - b'0') as i32);
+            let num = str[off + 1..off + 1 + num_len]
+                .iter()
+                .fold(0, |acc, &x| acc * 10 + (x - b'0') as i32);
             host.flags = host.flags | linkfd::VTUN_ZLIB;
             host.zlevel = num;
             off = off + num_len;
@@ -152,14 +158,18 @@ pub fn cf2bf(ctx: &VtunContext, str: &[u8], host: &mut vtun_host::VtunHost) -> b
             if num_len == 0 {
                 return false;
             }
-            let num = str[off + 1..off + 1 + num_len].iter().fold(0, |acc, &x| acc * 10 + (x - b'0') as i32);
+            let num = str[off + 1..off + 1 + num_len]
+                .iter()
+                .fold(0, |acc, &x| acc * 10 + (x - b'0') as i32);
             host.flags = host.flags | linkfd::VTUN_LZO;
             host.zlevel = num;
             off = off + num_len;
         } else if str[off] == b'E' {
             let num_len = length_of_number(&str[off + 1..str.len()]);
             if num_len != 0 {
-                let num = str[off + 1..off + 1 + num_len].iter().fold(0, |acc, &x| acc * 10 + (x - b'0') as i32);
+                let num = str[off + 1..off + 1 + num_len]
+                    .iter()
+                    .fold(0, |acc, &x| acc * 10 + (x - b'0') as i32);
                 host.flags = host.flags | linkfd::VTUN_ENCRYPT;
                 host.cipher = num;
                 off = off + num_len;
@@ -172,7 +182,9 @@ pub fn cf2bf(ctx: &VtunContext, str: &[u8], host: &mut vtun_host::VtunHost) -> b
             if num_len == 0 {
                 return false;
             }
-            let num = str[off + 1..off + 1 + num_len].iter().fold(0, |acc, &x| acc * 10 + (x - b'0') as i32);
+            let num = str[off + 1..off + 1 + num_len]
+                .iter()
+                .fold(0, |acc, &x| acc * 10 + (x - b'0') as i32);
             host.flags = host.flags | linkfd::VTUN_SHAPE;
             host.spd_out = num;
             off = off + num_len;
@@ -188,15 +200,14 @@ pub fn cf2bf(ctx: &VtunContext, str: &[u8], host: &mut vtun_host::VtunHost) -> b
     false
 }
 
-/* 
+/*
  * Functions to convert binary key data to character string.
- * string format:  <char_data> 
+ * string format:  <char_data>
  */
 
-fn cl2cs(chal: &[u8]) -> Vec<u8>
-{
+fn cl2cs(chal: &[u8]) -> Vec<u8> {
     let mut str: Vec<u8> = Vec::new();
-    str.reserve(VTUN_CHAL_SIZE*2+2);
+    str.reserve(VTUN_CHAL_SIZE * 2 + 2);
     let chr = "abcdefghijklmnop".as_bytes();
 
     str.push(b'<');
@@ -251,15 +262,23 @@ fn get_tokenize_length(slice: &mut [u8]) -> usize {
     len
 }
 /* Authentication (Server side) */
-pub fn auth_server(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, host: &vtun_host::VtunHost) -> Result<(),()> {
+pub fn auth_server(
+    ctx: &VtunContext,
+    linkfdctx: &LinkfdCtx,
+    fd: &FileDes,
+    host: &vtun_host::VtunHost,
+) -> Result<(), ()> {
     setproctitle::set_title("authentication");
 
     let mut chal_req: [u8; VTUN_CHAL_SIZE] = [0u8; VTUN_CHAL_SIZE];
 
     match challenge::gen_chal(&mut chal_req) {
-        Ok(_) => {},
+        Ok(_) => {}
         Err(_) => {
-            ctx.syslog(lfd_mod::LOG_ERR, "Failed to generate challenge for authentication");
+            ctx.syslog(
+                lfd_mod::LOG_ERR,
+                "Failed to generate challenge for authentication",
+            );
             return Err(());
         }
     };
@@ -278,7 +297,13 @@ pub fn auth_server(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, host:
 
     let mut buf = [0u8; VTUN_MESG_SIZE];
     loop {
-        if libfuncs::readn_t(linkfdctx, fd, &mut buf, ctx.vtun.timeout as libc::time_t + 1) <= 0 {
+        if libfuncs::readn_t(
+            linkfdctx,
+            fd,
+            &mut buf,
+            ctx.vtun.timeout as libc::time_t + 1,
+        ) <= 0
+        {
             break;
         }
         buf[buf.len() - 1] = b'\0';
@@ -313,7 +338,7 @@ pub fn auth_server(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, host:
             }
             if (slice.len() - len) > 1 {
                 let mut chop = 1;
-                for i in (len+1)..slice.len() {
+                for i in (len + 1)..slice.len() {
                     if slice[i] != b'\0' && slice[i] != b' ' && slice[i] != b':' {
                         chop = i - len;
                         break;
@@ -334,7 +359,12 @@ pub fn auth_server(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, host:
             }
         }
 
-        if str1.len() == 4 && str1[0] == b'C' && str1[1] == b'H' && str1[2] == b'A' && str1[3] == b'L' {
+        if str1.len() == 4
+            && str1[0] == b'C'
+            && str1[1] == b'H'
+            && str1[2] == b'A'
+            && str1[3] == b'L'
+        {
             let mut chal_res: Vec<u8> = Vec::new();
             if !cs2cl(&str2, &mut chal_res) {
                 break;
@@ -343,8 +373,8 @@ pub fn auth_server(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, host:
             match host.passwd {
                 Some(ref passwd) => {
                     challenge::decrypt_chal(chal_res.as_mut_slice(), passwd.as_str());
-                },
-                None => break
+                }
+                None => break,
             };
 
             {
@@ -387,7 +417,12 @@ pub fn auth_server(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, host:
 }
 
 /* Authentication (Client side) */
-pub(crate) fn auth_client_rs(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &FileDes, host: &mut vtun_host::VtunHost) -> Result<(),()> {
+pub(crate) fn auth_client_rs(
+    ctx: &VtunContext,
+    linkfdctx: &LinkfdCtx,
+    fd: &FileDes,
+    host: &mut vtun_host::VtunHost,
+) -> Result<(), ()> {
     let mut success = false;
     let mut stage = ST_HOST;
 
@@ -407,7 +442,7 @@ pub(crate) fn auth_client_rs(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &File
                 msg.push(b' ');
                 let host = match host.host {
                     Some(ref host) => host.as_bytes(),
-                    None => break
+                    None => break,
                 };
                 for i in 0..host.len() {
                     msg.push(host[i]);
@@ -422,8 +457,10 @@ pub(crate) fn auth_client_rs(ctx: &VtunContext, linkfdctx: &LinkfdCtx, fd: &File
                 stage = ST_CHAL;
 
                 match host.passwd {
-                    Some(ref passwd) => challenge::encrypt_chal(chal.as_mut_slice(), passwd.as_str()),
-                    None => break
+                    Some(ref passwd) => {
+                        challenge::encrypt_chal(chal.as_mut_slice(), passwd.as_str())
+                    }
+                    None => break,
                 };
                 let mut msg: Vec<u8> = Vec::new();
                 msg.reserve(32);

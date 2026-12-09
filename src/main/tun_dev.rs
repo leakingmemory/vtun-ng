@@ -194,11 +194,13 @@ impl TunDev {
             if cfg!(target_os = "freebsd") {
                 if matches!(dev_type, TunDevType::Tun) {
                     /* Disable extended modes */
-                    match unsafe { fd.ioctl_mut_ulong(93, 0) } {
+                    /* TUNSLMODE = _IOW('t', 93, int) */
+                    match unsafe { fd.ioctl_mut_ulong(0x8004745D, 0) } {
                         Ok(_) => {}
                         Err(_) => return false,
                     };
-                    match unsafe { fd.ioctl_mut_ulong(96, 0) } {
+                    /* TUNSIFHEAD = _IOW('t', 96, int) */
+                    match unsafe { fd.ioctl_mut_ulong(0x80047460, 0) } {
                         Ok(_) => {}
                         Err(_) => return false,
                     };

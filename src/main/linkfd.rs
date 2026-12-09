@@ -821,10 +821,6 @@ fn lfd_linker(
         /* Read frames from network(fd1), decode and pass them to
          * the local device (fd2) */
         if fdset.contains(&fd1) && lfd_stack.avail_decode() {
-            idle = 0;
-            linkfdctx
-                .ka_need_verify
-                .store(false, std::sync::atomic::Ordering::SeqCst);
             buf.clear();
             let fl = proto.read(ctx, &mut buf);
             if fl.is_none() {
@@ -833,6 +829,18 @@ fn lfd_linker(
                 break;
             }
             let fl = fl.unwrap();
+
+            /* Nothing received: the protocol dropped a bad frame or saw a
+             * transient error. That is no sign of life from the peer, so
+             * leave the keep-alive state alone. */
+            if fl == 0 && buf.is_empty() {
+                continue;
+            }
+
+            idle = 0;
+            linkfdctx
+                .ka_need_verify
+                .store(false, std::sync::atomic::Ordering::SeqCst);
 
             /* Handle frame flags */
             if fl != 0 {

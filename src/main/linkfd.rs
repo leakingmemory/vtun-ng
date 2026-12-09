@@ -1,8 +1,9 @@
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use crate::mainvtun::VtunContext;
+use crate::syslog::SyslogObject;
+use crate::{
+    driver, fdselect, lfd_gcm_encrypt, lfd_generic_encrypt, lfd_iv_encrypt, lfd_iv_stream_encrypt,
+    lfd_legacy_encrypt, lfd_lzo, lfd_mod, lfd_shaper, lfd_zlib, syslog, vtun_host,
+};
 use aes::{Aes128, Aes256};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use aes_gcm_siv::{Aes128GcmSiv, Aes256GcmSiv};
@@ -13,10 +14,12 @@ use ecb::{Decryptor, Encryptor};
 use errno::{errno, set_errno};
 use libc::{SIGALRM, SIGHUP, SIGINT, SIGTERM, SIGUSR1};
 use signal_hook::{low_level, SigId};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use time::OffsetDateTime;
-use crate::{driver, fdselect, lfd_gcm_encrypt, lfd_generic_encrypt, lfd_iv_encrypt, lfd_iv_stream_encrypt, lfd_legacy_encrypt, lfd_lzo, lfd_mod, lfd_shaper, lfd_zlib, syslog, vtun_host};
-use crate::mainvtun::VtunContext;
-use crate::syslog::SyslogObject;
 
 pub const LINKFD_PRIO: libc::c_int = -1;
 
@@ -345,7 +348,6 @@ fn sig_usr1(ctx: &LinkfdCtx) {
     ctx.stat_comp_out
         .store(0, std::sync::atomic::Ordering::SeqCst);
 }
-
 
 /* Link remote and local file descriptors */
 pub fn linkfd(
@@ -718,7 +720,7 @@ fn lfd_linker(
     end to send us something first, and use that connection. */
     if !is_enabled_nat_hack(host) {
         buf.clear();
-        proto.write(&mut buf, VTUN_ECHO_REQ as u16);
+        proto.write(linkfdctx, &mut buf, VTUN_ECHO_REQ as u16);
     }
 
     linkfdctx
@@ -762,8 +764,8 @@ fn lfd_linker(
             if idle > 0 {
                 /* No input frames, check connection with ECHO */
                 buf.clear();
-                let retv = proto.write(&mut buf, VTUN_ECHO_REQ as u16);
-                if retv.is_none() {
+                let retv = proto.write(linkfdctx, &mut buf, VTUN_ECHO_REQ as u16);
+                if !retv {
                     ctx.syslog(lfd_mod::LOG_ERR, "Failed to send ECHO_REQ");
                     break;
                 }
@@ -799,8 +801,8 @@ fn lfd_linker(
             }
             let encoded = buf.len();
             if encoded > 0 {
-                let retv = proto.write(&mut buf, 0);
-                if retv.is_none() {
+                let retv = proto.write(linkfdctx, &mut buf, 0);
+                if !retv {
                     ctx.syslog(lfd_mod::LOG_ERR, "Network write failure");
                     break;
                 }
@@ -841,8 +843,8 @@ fn lfd_linker(
                 if fl == VTUN_ECHO_REQ as u16 {
                     /* Send ECHO reply */
                     buf.clear();
-                    let retv = proto.write(&mut buf, VTUN_ECHO_REP as u16);
-                    if retv.is_none() {
+                    let retv = proto.write(linkfdctx, &mut buf, VTUN_ECHO_REP as u16);
+                    if !retv {
                         ctx.syslog(lfd_mod::LOG_ERR, "Network write failure");
                         break;
                     }
@@ -944,7 +946,6 @@ fn lfd_linker(
                     .store(tmplen, std::sync::atomic::Ordering::SeqCst);
             }
 
-
             match lfd_stack.encode(ctx, &mut buf) {
                 Ok(()) => {}
                 Err(()) => {
@@ -954,10 +955,15 @@ fn lfd_linker(
             }
             let encoded = buf.len();
             if encoded > 0 {
-                let retv = proto.write(&mut buf, 0);
-                let tmplen = linkfdctx.stat_comp_out.load(std::sync::atomic::Ordering::SeqCst) + encoded as u64;
-                linkfdctx.stat_comp_out.store(tmplen, std::sync::atomic::Ordering::SeqCst);
-                if retv.is_none() {
+                let retv = proto.write(linkfdctx, &mut buf, 0);
+                let tmplen = linkfdctx
+                    .stat_comp_out
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    + encoded as u64;
+                linkfdctx
+                    .stat_comp_out
+                    .store(tmplen, std::sync::atomic::Ordering::SeqCst);
+                if !retv {
                     break;
                 }
             }
@@ -984,7 +990,7 @@ fn lfd_linker(
 
     /* Notify other end about our close */
     buf.clear();
-    proto.write(&mut buf, VTUN_CONN_CLOSE as u16);
+    proto.write(linkfdctx, &mut buf, VTUN_CONN_CLOSE as u16);
 
     0
 }

@@ -28,10 +28,12 @@ impl driver::NetworkDriver for TcpProto {
     fn io_fd(&self) -> &FileDes {
         &self.fd
     }
-    fn write(&self, buf: &mut Vec<u8>, flags: u16) -> Option<usize> {
+    fn write(&self, ctx: &LinkfdCtx, buf: &mut Vec<u8>, flags: u16) -> bool {
         let payloadlen = buf.len();
-        if (payloadlen & linkfd::VTUN_FSIZE_MASK as usize) != payloadlen || (flags & linkfd::VTUN_FSIZE_MASK as u16) != 0 {
-            return None;
+        if (payloadlen & linkfd::VTUN_FSIZE_MASK as usize) != payloadlen
+            || (flags & linkfd::VTUN_FSIZE_MASK as u16) != 0
+        {
+            return false;
         }
         buf.resize(payloadlen + 2, 0u8);
         for i in 0..payloadlen {
@@ -41,10 +43,32 @@ impl driver::NetworkDriver for TcpProto {
         buf[0] = ((prefix & 0xff00) >> 8) as u8;
         buf[1] = (prefix & 0xff) as u8;
 
-        match self.fd.write(buf) {
-            Ok(wres) => Some(wres),
-            Err(_) => None
+        while buf.len() > 0 {
+            let sz = match self.fd.write(buf) {
+                Ok(wres) => {
+                    if wres == 0 {
+                        return false;
+                    }
+                    wres
+                }
+                Err(_) => {
+                    let e = errno::errno();
+                    if e == errno::Errno(libc::EINTR) || e == errno::Errno(libc::EAGAIN) {
+                        0
+                    } else {
+                        return false;
+                    }
+                }
+            };
+            buf.drain(..sz);
+            if buf.len() > 0 {
+                if ctx.is_io_cancelled() {
+                    return false;
+                }
+                self.fd.single_select_write(1);
+            }
         }
+        return true;
     }
     fn read(&mut self, _ctx: &mut mainvtun::VtunContext, buf: &mut Vec<u8>) -> Option<u16> {
         let mut len: usize;
@@ -68,10 +92,12 @@ impl driver::NetworkDriver for TcpProto {
                                         if rlen == 1 {
                                             break;
                                         }
-                                    },
+                                    }
                                     Err(_) => {
                                         let errno = errno::errno();
-                                        if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR) {
+                                        if errno == errno::Errno(libc::EAGAIN)
+                                            || errno == errno::Errno(libc::EINTR)
+                                        {
                                             continue;
                                         }
                                     }
@@ -84,7 +110,8 @@ impl driver::NetworkDriver for TcpProto {
                     }
                     Err(_) => {
                         let errno = errno::errno();
-                        if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR) {
+                        if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR)
+                        {
                             continue;
                         }
                         return None;
@@ -111,10 +138,11 @@ impl driver::NetworkDriver for TcpProto {
                 match self.fd.read(buf) {
                     Ok(rlen) => {
                         len = len - rlen;
-                    },
+                    }
                     Err(_) => {
                         let errno = errno::errno();
-                        if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR) {
+                        if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR)
+                        {
                             continue;
                         }
                         break;
@@ -151,7 +179,7 @@ impl driver::NetworkDriver for TcpProto {
                         continue;
                     }
                     break;
-                },
+                }
                 Err(_) => {
                     let errno = errno::errno();
                     if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR) {

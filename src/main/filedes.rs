@@ -16,6 +16,7 @@
    GNU General Public License for more details.
 */
 use crate::fdselect;
+use crate::fdselect::select_single_write_timeout;
 
 pub struct FileDes {
     fd: libc::c_int,
@@ -31,18 +32,20 @@ impl FileDes {
     pub fn open(name: &str, flags: libc::c_int, mode: libc::c_int) -> FileDes {
         let name = format!("{}\0", name);
         FileDes {
-            fd: unsafe { libc::open(name.as_ptr() as *const libc::c_char, flags, mode) }
+            fd: unsafe { libc::open(name.as_ptr() as *const libc::c_char, flags, mode) },
         }
     }
     pub fn socket(domain: libc::c_int, type_: libc::c_int, protocol: libc::c_int) -> FileDes {
         FileDes {
-            fd: unsafe { libc::socket(domain, type_, protocol) }
+            fd: unsafe { libc::socket(domain, type_, protocol) },
         }
     }
 
     #[cfg(target_os = "linux")]
     pub fn getpt() -> FileDes {
-        FileDes { fd: unsafe { libc::getpt() } }
+        FileDes {
+            fd: unsafe { libc::getpt() },
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -65,7 +68,11 @@ impl FileDes {
         Some(name.to_string_lossy().into_owned())
     }
 
-    pub fn socketpair(domain: libc::c_int, type_: libc::c_int, protocol: libc::c_int) -> Result<(FileDes, FileDes), libc::c_int> {
+    pub fn socketpair(
+        domain: libc::c_int,
+        type_: libc::c_int,
+        protocol: libc::c_int,
+    ) -> Result<(FileDes, FileDes), libc::c_int> {
         let mut fds: [libc::c_int; 2] = [0, 0];
         let res = unsafe { libc::socketpair(domain, type_, protocol, fds.as_mut_ptr()) };
         if res >= 0 {
@@ -89,8 +96,12 @@ impl FileDes {
     }
 
     fn replace_fd(&self, fd: libc::c_int) -> FileDes {
-        unsafe { libc::close(fd); }
-        FileDes { fd: unsafe { libc::dup(self.fd) } }
+        unsafe {
+            libc::close(fd);
+        }
+        FileDes {
+            fd: unsafe { libc::dup(self.fd) },
+        }
     }
 
     pub fn detach(&mut self) -> libc::c_int {
@@ -108,7 +119,9 @@ impl FileDes {
     }
 
     pub fn clone_stdin() -> FileDes {
-        FileDes { fd: unsafe { libc::dup(libc::STDIN_FILENO) } }
+        FileDes {
+            fd: unsafe { libc::dup(libc::STDIN_FILENO) },
+        }
     }
 
     pub fn replace_stdin(&self) -> bool {
@@ -121,10 +134,24 @@ impl FileDes {
         self.replace_fd(libc::STDERR_FILENO).detach() == libc::STDERR_FILENO
     }
 
-    pub fn recvfrom_sockaddr_in(&self, buf: &mut [u8], addr: &mut libc::sockaddr_in, flags: libc::c_int) -> Result<usize, libc::ssize_t> {
+    pub fn recvfrom_sockaddr_in(
+        &self,
+        buf: &mut [u8],
+        addr: &mut libc::sockaddr_in,
+        flags: libc::c_int,
+    ) -> Result<usize, libc::ssize_t> {
         let len = buf.len();
         let mut addrlen = size_of::<libc::sockaddr_in>() as libc::socklen_t;
-        let res = unsafe { libc::recvfrom(self.fd, buf.as_mut_ptr() as *mut libc::c_void, len, flags, (addr as *mut libc::sockaddr_in).cast(), &mut addrlen) };
+        let res = unsafe {
+            libc::recvfrom(
+                self.fd,
+                buf.as_mut_ptr() as *mut libc::c_void,
+                len,
+                flags,
+                (addr as *mut libc::sockaddr_in).cast(),
+                &mut addrlen,
+            )
+        };
         if res >= 0 {
             Ok(res as usize)
         } else {
@@ -132,7 +159,13 @@ impl FileDes {
         }
     }
     pub fn read(&self, buf: &mut [u8]) -> Result<usize, libc::ssize_t> {
-        let r = unsafe { libc::read(self.fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len() as libc::size_t) };
+        let r = unsafe {
+            libc::read(
+                self.fd,
+                buf.as_mut_ptr() as *mut libc::c_void,
+                buf.len() as libc::size_t,
+            )
+        };
         if r >= 0 {
             let n = r as usize;
             Ok(n)
@@ -144,8 +177,14 @@ impl FileDes {
         let len1 = buf1.len();
         let len2 = buf2.len();
         let iov: [libc::iovec; 2] = [
-            libc::iovec { iov_base: buf1.as_mut_ptr() as *mut libc::c_void, iov_len: len1 },
-            libc::iovec { iov_base: buf2.as_mut_ptr() as *mut libc::c_void, iov_len: len2 }
+            libc::iovec {
+                iov_base: buf1.as_mut_ptr() as *mut libc::c_void,
+                iov_len: len1,
+            },
+            libc::iovec {
+                iov_base: buf2.as_mut_ptr() as *mut libc::c_void,
+                iov_len: len2,
+            },
         ];
         let r = unsafe { libc::readv(self.fd, iov.as_ptr(), 2) };
         if r >= 0 {
@@ -156,7 +195,13 @@ impl FileDes {
         }
     }
     pub fn write(&self, buf: &[u8]) -> Result<usize, libc::ssize_t> {
-        let r = unsafe { libc::write(self.fd, buf.as_ptr() as *const libc::c_void, buf.len() as libc::size_t) };
+        let r = unsafe {
+            libc::write(
+                self.fd,
+                buf.as_ptr() as *const libc::c_void,
+                buf.len() as libc::size_t,
+            )
+        };
         if r >= 0 {
             let n = r as usize;
             Ok(n)
@@ -170,8 +215,14 @@ impl FileDes {
         let len1 = buf1.len();
         let len2 = buf2.len();
         let iov: [libc::iovec; 2] = [
-            libc::iovec { iov_base: buf1.as_ptr() as *mut libc::c_void, iov_len: len1 },
-            libc::iovec { iov_base: buf2.as_ptr() as *mut libc::c_void, iov_len: len2 }
+            libc::iovec {
+                iov_base: buf1.as_ptr() as *mut libc::c_void,
+                iov_len: len1,
+            },
+            libc::iovec {
+                iov_base: buf2.as_ptr() as *mut libc::c_void,
+                iov_len: len2,
+            },
         ];
         let r = unsafe { libc::writev(self.fd, iov.as_ptr(), 2) };
         if r >= 0 {
@@ -182,7 +233,11 @@ impl FileDes {
         }
     }
 
-    pub unsafe fn ioctl_mut_ulong(&self, request: libc::c_ulong, arg: libc::c_ulong) -> Result<libc::c_ulong, libc::c_int> {
+    pub unsafe fn ioctl_mut_ulong(
+        &self,
+        request: libc::c_ulong,
+        arg: libc::c_ulong,
+    ) -> Result<libc::c_ulong, libc::c_int> {
         let mut arg = arg;
         let r = unsafe { libc::ioctl(self.fd, request, &mut arg) };
         if r >= 0 {
@@ -193,7 +248,11 @@ impl FileDes {
     }
     // enable when needed
     #[cfg(target_os = "linux")]
-    pub unsafe fn ioctl<T>(&self, request: libc::c_ulong, arg: T) -> Result<libc::c_int, libc::c_int> {
+    pub unsafe fn ioctl<T>(
+        &self,
+        request: libc::c_ulong,
+        arg: T,
+    ) -> Result<libc::c_int, libc::c_int> {
         let r = unsafe { libc::ioctl(self.fd, request, arg) };
         if r >= 0 {
             Ok(r)
@@ -204,11 +263,25 @@ impl FileDes {
 
     pub fn set_so_reuseaddr(&self, val: bool) -> bool {
         let val: libc::c_int = if val { 1 } else { 0 };
-        unsafe { libc::setsockopt(self.fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, &val as *const libc::c_int as *const libc::c_void, size_of::<libc::c_int>() as libc::socklen_t) == 0 }
+        unsafe {
+            libc::setsockopt(
+                self.fd,
+                libc::SOL_SOCKET,
+                libc::SO_REUSEADDR,
+                &val as *const libc::c_int as *const libc::c_void,
+                size_of::<libc::c_int>() as libc::socklen_t,
+            ) == 0
+        }
     }
 
     pub fn bind_sockaddr_in(&self, addr: &libc::sockaddr_in) -> bool {
-        unsafe { libc::bind(self.fd, (addr as *const libc::sockaddr_in).cast(), size_of::<libc::sockaddr_in>() as libc::socklen_t) == 0 }
+        unsafe {
+            libc::bind(
+                self.fd,
+                (addr as *const libc::sockaddr_in).cast(),
+                size_of::<libc::sockaddr_in>() as libc::socklen_t,
+            ) == 0
+        }
     }
 
     pub fn fcntl_getfl(&self) -> Result<libc::c_int, libc::c_int> {
@@ -224,13 +297,27 @@ impl FileDes {
     }
 
     pub fn connect_sockaddr_in(&self, addr: &libc::sockaddr_in) -> bool {
-        unsafe { libc::connect(self.fd, (addr as *const libc::sockaddr_in).cast(), size_of::<libc::sockaddr_in>() as libc::socklen_t) == 0 }
+        unsafe {
+            libc::connect(
+                self.fd,
+                (addr as *const libc::sockaddr_in).cast(),
+                size_of::<libc::sockaddr_in>() as libc::socklen_t,
+            ) == 0
+        }
     }
 
     pub fn get_so_error(&self) -> Result<libc::c_int, libc::c_int> {
         let mut errno: libc::c_int = 0;
         let mut l: libc::socklen_t = size_of::<libc::c_int>() as libc::socklen_t;
-        if unsafe { libc::getsockopt(self.fd,libc::SOL_SOCKET,libc::SO_ERROR,&mut errno as *mut libc::c_int as *mut libc::c_void,&mut l) == 0 } {
+        if unsafe {
+            libc::getsockopt(
+                self.fd,
+                libc::SOL_SOCKET,
+                libc::SO_ERROR,
+                &mut errno as *mut libc::c_int as *mut libc::c_void,
+                &mut l,
+            ) == 0
+        } {
             Ok(errno)
         } else {
             Err(-1)
@@ -239,22 +326,42 @@ impl FileDes {
 
     pub fn getsockname_sockaddr_in(&self, addr: &mut libc::sockaddr_in) -> bool {
         let mut len = size_of::<libc::sockaddr_in>() as libc::socklen_t;
-        unsafe { libc::getsockname(self.fd, (addr as *mut libc::sockaddr_in).cast(), &mut len) == 0 }
+        unsafe {
+            libc::getsockname(self.fd, (addr as *mut libc::sockaddr_in).cast(), &mut len) == 0
+        }
     }
 
     pub fn set_so_keepalive(&self, val: bool) -> bool {
         let val: libc::c_int = if val { 1 } else { 0 };
-        unsafe { libc::setsockopt(self.fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE, &val as *const libc::c_int as *const libc::c_void, size_of::<libc::c_int>() as libc::socklen_t) == 0 }
+        unsafe {
+            libc::setsockopt(
+                self.fd,
+                libc::SOL_SOCKET,
+                libc::SO_KEEPALIVE,
+                &val as *const libc::c_int as *const libc::c_void,
+                size_of::<libc::c_int>() as libc::socklen_t,
+            ) == 0
+        }
     }
 
     pub fn set_tcp_nodelay(&self, val: bool) -> bool {
         let val: libc::c_int = if val { 1 } else { 0 };
-        unsafe { libc::setsockopt(self.fd, libc::IPPROTO_TCP, libc::TCP_NODELAY, &val as *const libc::c_int as *const libc::c_void, size_of::<libc::c_int>() as libc::socklen_t) == 0 }
+        unsafe {
+            libc::setsockopt(
+                self.fd,
+                libc::IPPROTO_TCP,
+                libc::TCP_NODELAY,
+                &val as *const libc::c_int as *const libc::c_void,
+                size_of::<libc::c_int>() as libc::socklen_t,
+            ) == 0
+        }
     }
 
     pub fn getpeername_sockaddr_in(&self, addr: &mut libc::sockaddr_in) -> bool {
         let mut len = size_of::<libc::sockaddr_in>() as libc::socklen_t;
-        unsafe { libc::getpeername(self.fd, (addr as *mut libc::sockaddr_in).cast(), &mut len) == 0 }
+        unsafe {
+            libc::getpeername(self.fd, (addr as *mut libc::sockaddr_in).cast(), &mut len) == 0
+        }
     }
 
     pub fn listen(&self, backlog: libc::c_int) -> bool {
@@ -291,6 +398,9 @@ impl FileDes {
             Err(res)
         }
     }
+    pub fn single_select_write(&self, timeout: libc::time_t) -> bool {
+        select_single_write_timeout(self.fd, timeout)
+    }
 }
 
 impl Drop for FileDes {
@@ -301,6 +411,8 @@ impl Drop for FileDes {
 
 impl Clone for FileDes {
     fn clone(&self) -> FileDes {
-        FileDes { fd: unsafe { libc::dup(self.fd) } }
+        FileDes {
+            fd: unsafe { libc::dup(self.fd) },
+        }
     }
 }

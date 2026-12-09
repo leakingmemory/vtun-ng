@@ -17,11 +17,12 @@
    GNU General Public License for more details.
 */
 use crate::filedes::FileDes;
+use crate::linkfd::LinkfdCtx;
 use crate::syslog::SyslogObject;
 use crate::{driver, lfd_mod, linkfd, mainvtun};
 
 pub(crate) struct UdpProto {
-    pub fd: FileDes
+    pub fd: FileDes,
 }
 
 impl UdpProto {
@@ -50,10 +51,12 @@ impl driver::NetworkDriver for UdpProto {
     fn io_fd(&self) -> &FileDes {
         &self.fd
     }
-    fn write(&self, buf: &mut Vec<u8>, flags: u16) -> Option<usize> {
+    fn write(&self, ctx: &LinkfdCtx, buf: &mut Vec<u8>, flags: u16) -> bool {
         let payloadlen = buf.len();
-        if (payloadlen & linkfd::VTUN_FSIZE_MASK as usize) != payloadlen || (flags & linkfd::VTUN_FSIZE_MASK as u16) != 0 {
-            return None;
+        if (payloadlen & linkfd::VTUN_FSIZE_MASK as usize) != payloadlen
+            || (flags & linkfd::VTUN_FSIZE_MASK as u16) != 0
+        {
+            return false;
         }
         buf.resize(payloadlen + 2, 0u8);
         for i in 0..payloadlen {
@@ -65,13 +68,17 @@ impl driver::NetworkDriver for UdpProto {
 
         loop {
             return match self.fd.write(buf) {
-                Ok(wlen) => Some(wlen),
+                Ok(_) => true,
                 Err(_) => {
                     let errno = errno::errno();
                     if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR) {
+                        if ctx.is_io_cancelled() {
+                            return false;
+                        }
+                        self.fd.single_select_write(1);
                         continue;
                     }
-                    None
+                    false
                 }
             };
         }
@@ -84,17 +91,24 @@ impl driver::NetworkDriver for UdpProto {
         /* Late connect (NAT hack enabled) */
         if !ctx.is_rmt_fd_connected {
             loop {
-                match self.fd.recvfrom_sockaddr_in(&mut hdrbuf, &mut from, libc::MSG_PEEK) {
+                match self
+                    .fd
+                    .recvfrom_sockaddr_in(&mut hdrbuf, &mut from, libc::MSG_PEEK)
+                {
                     Ok(_) => break,
                     Err(_) => {
                         let errno = errno::errno();
-                        if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR) { continue; }
-                        else { return None; }
+                        if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR)
+                        {
+                            continue;
+                        } else {
+                            return None;
+                        }
                     }
                 }
             }
             if !self.fd.connect_sockaddr_in(&from) {
-                ctx.syslog(lfd_mod::LOG_ERR,"Can't connect socket");
+                ctx.syslog(lfd_mod::LOG_ERR, "Can't connect socket");
                 return None;
             }
             ctx.is_rmt_fd_connected = true;

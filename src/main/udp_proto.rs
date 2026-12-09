@@ -78,7 +78,9 @@ impl driver::NetworkDriver for UdpProto {
                         self.fd.single_select_write(1);
                         continue;
                     }
-                    false
+                    /* A lost datagram is normal for UDP: drop the frame and
+                     * let keep-alive decide whether the peer is gone. */
+                    is_transient_error(errno) || is_not_connected_error(errno)
                 }
             };
         }
@@ -125,6 +127,10 @@ impl driver::NetworkDriver for UdpProto {
                     let errno = errno::errno();
                     if errno == errno::Errno(libc::EAGAIN) || errno == errno::Errno(libc::EINTR) {
                         continue;
+                    } else if is_transient_error(errno) {
+                        /* Asynchronous ICMP/routing error on the connected socket */
+                        buf.clear();
+                        return Some(0);
                     } else {
                         return None;
                     }
@@ -137,12 +143,97 @@ impl driver::NetworkDriver for UdpProto {
             let flags = hdr & !(linkfd::VTUN_FSIZE_MASK as u16);
 
             if rlen < 2 || (rlen - 2) != flen as usize {
+                /* Malformed or truncated datagram: drop it, the next one
+                 * is a frame of its own. */
                 buf.clear();
-                return None;
+                return Some(0);
             }
             buf.resize(flen as usize, 0u8);
 
             return Some(flags);
         }
+    }
+}
+
+/* Errors a connected UDP socket reports for conditions that may clear up
+ * on their own: ICMP errors from the network, local routing changes and a
+ * full interface queue. They concern a single datagram, not the session. */
+fn is_transient_error(errno: errno::Errno) -> bool {
+    let e = errno.0;
+    e == libc::ECONNREFUSED
+        || e == libc::EHOSTUNREACH
+        || e == libc::ENETUNREACH
+        || e == libc::EHOSTDOWN
+        || e == libc::ENETDOWN
+        || e == libc::EMSGSIZE
+        || e == libc::ENOBUFS
+}
+
+/* Writing before the late connect of the NAT hack has happened */
+fn is_not_connected_error(errno: errno::Errno) -> bool {
+    let e = errno.0;
+    e == libc::EDESTADDRREQ || e == libc::ENOTCONN
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::driver::NetworkDriver;
+    use crate::mainvtun::VtunContext;
+
+    fn udp_pair() -> (UdpProto, FileDes) {
+        let (a, b) = FileDes::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0).unwrap();
+        (UdpProto { fd: a }, b)
+    }
+
+    fn test_ctx() -> VtunContext {
+        let mut ctx = crate::mainvtun::get_test_context();
+        ctx.is_rmt_fd_connected = true;
+        ctx
+    }
+
+    #[test]
+    fn malformed_datagram_is_dropped_not_fatal() {
+        let (mut proto, peer) = udp_pair();
+        let mut ctx = test_ctx();
+        /* Header claims 10 bytes of payload, datagram carries 3 */
+        peer.write(&[0x00, 0x0a, 1, 2, 3]).unwrap();
+        let mut buf = Vec::new();
+        assert_eq!(proto.read(&mut ctx, &mut buf), Some(0));
+        assert!(buf.is_empty());
+
+        /* The next, well formed, datagram is still received */
+        peer.write(&[0x00, 0x03, 7, 8, 9]).unwrap();
+        assert_eq!(proto.read(&mut ctx, &mut buf), Some(0));
+        assert_eq!(buf, vec![7, 8, 9]);
+    }
+
+    #[test]
+    fn transient_errors_are_recognised() {
+        for e in [
+            libc::ECONNREFUSED,
+            libc::EHOSTUNREACH,
+            libc::ENETUNREACH,
+            libc::EHOSTDOWN,
+            libc::ENETDOWN,
+            libc::EMSGSIZE,
+            libc::ENOBUFS,
+        ] {
+            assert!(is_transient_error(errno::Errno(e)), "{}", e);
+        }
+        for e in [libc::EBADF, libc::EINVAL, libc::EPIPE] {
+            assert!(!is_transient_error(errno::Errno(e)), "{}", e);
+        }
+    }
+
+    #[test]
+    fn write_before_late_connect_is_dropped() {
+        let fd = FileDes::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
+        assert!(fd.ok());
+        let proto = UdpProto { fd };
+        let ctx = test_ctx();
+        let linkfdctx = LinkfdCtx::new(&ctx);
+        let mut buf = vec![1u8, 2, 3];
+        assert!(proto.write(&linkfdctx, &mut buf, 0));
     }
 }

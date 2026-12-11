@@ -1,9 +1,8 @@
 name: Build & Release Snap
 
+# Manual upload of the current branch to the edge channel. Releases upload
+# their snap from the Release workflow.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:
